@@ -163,7 +163,7 @@ It also contains a number of smaller improvements, bug fixes and maintenance upd
 
 - Fix `compute_standardization_stats.py --distributed` silently keeping padded rows and dropping real ones when `len(dataset) % world_size != 0`. Padded rows are now masked out per rank before the gather. [\#748](https://github.com/mllam/neural-lam/pull/748) @nikhil3495
 
-- Allow passing explicit `num_rec` to `InteractionNet` and `PropagationNet` to prevent silent sender feature index corruption and dimension mismatch `RuntimeError` when trailing receiver nodes have no incoming edges [\#740](https://github.com/mllam/neural-lam/pull/740) @Anurag-M1
+- Allow passing and forward explicit `num_rec` across graph models and latent modules to `InteractionNet` and `PropagationNet` to prevent silent sender feature index corruption and dimension mismatch `RuntimeError` when trailing receiver nodes have no incoming edges [\#740](https://github.com/mllam/neural-lam/pull/740) @Anurag-M1
 
 - Set `workers=True` in `seed_everything` to properly seed DataLoader workers, ensuring uncorrelated random states across processes when `num_workers > 0` [\#716](https://github.com/mllam/neural-lam/pull/716) @GiGiKoneti
 

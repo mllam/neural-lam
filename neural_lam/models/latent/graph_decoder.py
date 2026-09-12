@@ -36,6 +36,8 @@ class GraphLatentDecoder(BaseGraphLatentDecoder):
         g2m_gnn_type: str = "InteractionNet",
         m2g_gnn_type: str = "InteractionNet",
         output_std: bool = True,
+        num_grid_nodes: int | None = None,
+        num_mesh_nodes: int | None = None,
     ) -> None:
         """
         Set up the g2m, on-mesh and m2g GNNs.
@@ -78,13 +80,18 @@ class GraphLatentDecoder(BaseGraphLatentDecoder):
             hidden_dim,
             hidden_layers=hidden_layers,
             update_edges=False,
+            num_rec=num_mesh_nodes,
         )
 
         # None if m2m_layers == 0, in which case no on-mesh processing is
         # done in combine_with_latent
         self.m2m_gnns = (
             utils.make_gnn_seq(
-                m2m_edge_index, m2m_layers, hidden_layers, hidden_dim
+                m2m_edge_index,
+                m2m_layers,
+                hidden_layers,
+                hidden_dim,
+                num_rec=num_mesh_nodes,
             )
             if m2m_layers > 0
             else None
@@ -95,6 +102,7 @@ class GraphLatentDecoder(BaseGraphLatentDecoder):
             hidden_dim,
             hidden_layers=hidden_layers,
             update_edges=False,
+            num_rec=num_grid_nodes,
         )
 
     def combine_with_latent(
