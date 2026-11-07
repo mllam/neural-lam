@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
+- Validate mesh graph hierarchy with `ValueError` in `GraphLAM` and `Hierarchical` (`HiLAM`, `HiLAMParallel`) and add test coverage; `BaseGraphModel` subclasses that do not implement `check_graph_type` now raise `NotImplementedError` [\#795](https://github.com/mllam/neural-lam/pull/795) @muskan-creates352
+
 - Raise a `ValueError` for `--val_interval` below 1 in `train_model.fit`; `0` previously crashed with a `ZeroDivisionError` inside Lightning after the model was built, and negative values were silently accepted [\#847](https://github.com/mllam/neural-lam/pull/847) @nikhil3495
 
 - Fix CLI usage in the datastores guide: the `mllam_data_prep` commands passed the datastore config with a nonexistent `--config` flag instead of as a positional argument, and the `compute_standardization_stats` command passed it positionally instead of with `--datastore_config_path` [\#893](https://github.com/mllam/neural-lam/pull/893) @Ritwik389
