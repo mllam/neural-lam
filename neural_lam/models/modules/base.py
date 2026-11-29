@@ -2,10 +2,11 @@
 forecasting modules."""
 
 # Standard library
+import copy
 import os
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 # Third-party
@@ -93,6 +94,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         var_leads_metrics_watch: dict[int, list[int]] | None = None,
         args: Any | None = None,
         pretrained_components: list[str] | None = None,
+        target_args: Any | None = None,
         allow_missing_compatibility_metadata: bool = False,
         allow_incompatible_pretrained_behavior: bool = False,
     ) -> None:
@@ -147,6 +149,10 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             to initialize from the checkpoint being loaded. This transient
             setting only acts when passed explicitly; it is not restored from
             the saved ``args`` namespace.
+        target_args : argparse.Namespace, optional
+            Target-run hyperparameters supplied separately during selective
+            initialization so the checkpoint's source ``args`` remain
+            available for compatibility validation. Not persisted separately.
         allow_missing_compatibility_metadata : bool, default False
             Whether selective initialization may proceed when a checkpoint
             predates compatibility metadata. Known mismatches remain errors.
@@ -155,6 +161,15 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             execution settings differ. Graph mismatches remain errors.
         """
         super().__init__()
+        source_args = args
+        if pretrained_components:
+            if target_args is None:
+                raise ValueError(
+                    "target_args must be provided during selective pretrained "
+                    "initialization."
+                )
+            args = target_args
+
         # Pre-refactor ``ARModel`` checkpoints saved every hyperparameter nested
         # inside an argparse Namespace under the single key 'args'. When
         # Lightning calls __init__ during load_from_checkpoint it would
@@ -225,6 +240,11 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         self._pretrained_components = self._validate_component_paths(
             pretrained_components or []
         )
+        self._pretrained_source_model = (
+            source_args.get("model")
+            if isinstance(source_args, Mapping)
+            else getattr(source_args, "model", None)
+        )
         predictor = getattr(forecaster, "predictor", None)
         if self._pretrained_components and not getattr(
             predictor, "supports_pretrained_transfer", False
@@ -239,6 +259,9 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         self._allow_incompatible_pretrained_behavior = (
             allow_incompatible_pretrained_behavior
         )
+        self._has_restored_compatibility_metadata = False
+        self._preserve_restored_compatibility_metadata = False
+        self._restored_compatibility_metadata: Any = None
         self.matched_metrics: set = set()
 
         # Compute interior_mask_bool directly from datastore
@@ -754,6 +777,37 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             )
 
         if PRETRAINED_COMPATIBILITY_KEY not in checkpoint:
+            source_model = self._pretrained_source_model
+            if source_model is None:
+                hyper_parameters = checkpoint.get("hyper_parameters", {})
+                checkpoint_args = (
+                    hyper_parameters.get("args")
+                    if isinstance(hyper_parameters, Mapping)
+                    else None
+                )
+                source_model = (
+                    checkpoint_args.get("model")
+                    if isinstance(checkpoint_args, Mapping)
+                    else getattr(checkpoint_args, "model", None)
+                )
+            if source_model is not None and (
+                not isinstance(source_model, str) or not source_model.strip()
+            ):
+                raise ValueError(
+                    "The checkpoint contains an invalid source predictor "
+                    f"identifier {source_model!r}."
+                )
+            target_models = {
+                fields["model_behavior"]["predictor"]
+                for fields in target_metadata.values()
+                if "model_behavior" in fields
+            }
+            if source_model is not None and source_model not in target_models:
+                raise ValueError(
+                    f"The checkpoint identifies source predictor "
+                    f"{source_model!r}, which is incompatible with target "
+                    f"predictor {sorted(target_models)!r}."
+                )
             if self._allow_missing_compatibility_metadata:
                 rank_zero_warn(
                     "The pretrained checkpoint does not contain compatibility "
@@ -837,9 +891,24 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         checkpoint : dict
             Lightning checkpoint dictionary to augment in place.
         """
+        if self._preserve_restored_compatibility_metadata:
+            if self._has_restored_compatibility_metadata:
+                checkpoint[PRETRAINED_COMPATIBILITY_KEY] = copy.deepcopy(
+                    self._restored_compatibility_metadata
+                )
+            else:
+                checkpoint.pop(PRETRAINED_COMPATIBILITY_KEY, None)
+            return
+
         metadata = self._get_pretrained_compatibility_metadata()
         if metadata:
             checkpoint[PRETRAINED_COMPATIBILITY_KEY] = metadata
+
+    def on_train_start(self) -> None:
+        """Use target compatibility metadata once restored weights train."""
+        self._preserve_restored_compatibility_metadata = False
+        self._has_restored_compatibility_metadata = False
+        self._restored_compatibility_metadata = None
 
     @staticmethod
     def _safe_std(
@@ -1575,8 +1644,17 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             # Selection is an initialization instruction, not persistent load
             # behavior. Later restores on this instance must load full state.
             self._pretrained_components = ()
+            self._pretrained_source_model = None
             self._allow_missing_compatibility_metadata = False
             self._allow_incompatible_pretrained_behavior = False
+        else:
+            self._preserve_restored_compatibility_metadata = True
+            self._has_restored_compatibility_metadata = (
+                PRETRAINED_COMPATIBILITY_KEY in checkpoint
+            )
+            self._restored_compatibility_metadata = copy.deepcopy(
+                checkpoint.get(PRETRAINED_COMPATIBILITY_KEY)
+            )
         if not self.restore_opt:
             opt = self.configure_optimizers()
             checkpoint["optimizer_states"] = [opt.state_dict()]

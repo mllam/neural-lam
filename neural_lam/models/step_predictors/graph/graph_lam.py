@@ -176,7 +176,11 @@ class GraphLAM(BaseGraphModel):
                 fingerprint.update(str(tensor_cpu.dtype).encode())
                 fingerprint.update(str(tuple(tensor_cpu.shape)).encode())
                 fingerprint.update(
-                    tensor_cpu.view(torch.uint8).numpy().tobytes()
+                    tensor_cpu.reshape(-1)
+                    .contiguous()
+                    .view(torch.uint8)
+                    .numpy()
+                    .tobytes()
                 )
         return fingerprint.hexdigest()
 

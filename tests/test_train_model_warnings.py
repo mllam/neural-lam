@@ -70,6 +70,35 @@ def test_trusted_checkpoint_load_for_older_lightning_restores_environment():
     loader.assert_called_once_with("model.ckpt")
 
 
+def test_trusted_checkpoint_loader_does_not_preload_selective_source():
+    """Leave URI handling and checkpoint reading to Lightning."""
+    loader = MagicMock(return_value="loaded")
+    uri = "s3://bucket/model.ckpt"
+    with (
+        patch(
+            "neural_lam.train_model.inspect.signature",
+            return_value=SimpleNamespace(parameters={"weights_only": object()}),
+        ),
+        patch("neural_lam.train_model.torch.load") as torch_load,
+    ):
+        assert (
+            _load_trusted_checkpoint(
+                loader,
+                uri,
+                pretrained_components=["forecaster.predictor.processor"],
+                target_args=Namespace(model="graph_lam"),
+            )
+            == "loaded"
+        )
+    torch_load.assert_not_called()
+    loader.assert_called_once_with(
+        uri,
+        weights_only=False,
+        pretrained_components=["forecaster.predictor.processor"],
+        target_args=Namespace(model="graph_lam"),
+    )
+
+
 @pytest.mark.parametrize(
     "eval_val,load_val,expect_warning",
     [
@@ -246,6 +275,7 @@ def test_steps_to_log_validation(cli_args, match_err):
     ("cli_args", "match"),
     [
         (["--pretrained_checkpoint", ""], "must not be empty"),
+        (["--load", ""], "load must not be empty"),
         (
             ["--pretrained_checkpoint", "source.ckpt"],
             "must be set together",
@@ -430,6 +460,8 @@ def test_pretrained_checkpoint_uses_lightning_loader(config):
     assert call_kwargs["map_location"] == "cpu"
     assert call_kwargs["allow_missing_compatibility_metadata"] is True
     assert call_kwargs["allow_incompatible_pretrained_behavior"] is True
+    assert call_kwargs["target_args"].model == "graph_lam"
+    assert "args" not in call_kwargs
     loaded_model.freeze_components.assert_called_once_with([component])
     log_on_rank_zero.assert_called_once_with(
         f"Frozen model components: {component}"

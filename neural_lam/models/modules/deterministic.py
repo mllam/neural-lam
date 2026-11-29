@@ -55,6 +55,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
         var_leads_metrics_watch: dict[int, list[int]] | None = None,
         args: Any | None = None,
         pretrained_components: list[str] | None = None,
+        target_args: Any | None = None,
         allow_missing_compatibility_metadata: bool = False,
         allow_incompatible_pretrained_behavior: bool = False,
     ) -> None:
@@ -101,6 +102,9 @@ class DeterministicForecastingModule(BaseForecastingModule):
             to initialize from the checkpoint being loaded. This transient
             setting only acts when passed explicitly; it is not restored from
             the saved ``args`` namespace.
+        target_args : argparse.Namespace, optional
+            Target-run hyperparameters supplied separately during selective
+            initialization; see ``BaseForecastingModule.__init__``.
         allow_missing_compatibility_metadata : bool, default False
             Whether selective initialization may proceed when a checkpoint
             predates compatibility metadata. Known mismatches remain errors.
@@ -122,6 +126,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
             metrics_watch=metrics_watch,
             var_leads_metrics_watch=var_leads_metrics_watch,
             pretrained_components=pretrained_components,
+            target_args=target_args,
             allow_missing_compatibility_metadata=(
                 allow_missing_compatibility_metadata
             ),

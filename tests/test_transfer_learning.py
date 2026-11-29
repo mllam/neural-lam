@@ -19,7 +19,10 @@ from neural_lam.models import (
     DeterministicForecastingModule,
     GraphLAM,
 )
-from neural_lam.train_model import _checkpoint_loading_kwargs
+from neural_lam.train_model import (
+    _checkpoint_loading_kwargs,
+    _load_trusted_checkpoint,
+)
 from tests.dummy_datastore import DummyDatastore
 
 TRANSFER_COMPONENTS = (
@@ -166,7 +169,8 @@ def load_selected_components(
     allow_incompatible_pretrained_behavior=False,
 ):
     """Load selected source components into a fresh target module."""
-    return DeterministicForecastingModule.load_from_checkpoint(
+    return _load_trusted_checkpoint(
+        DeterministicForecastingModule.load_from_checkpoint,
         checkpoint_path,
         forecaster=target_module.forecaster,
         config=target_config,
@@ -180,7 +184,9 @@ def load_selected_components(
         train_steps_to_log=target_module.hparams.train_steps_to_log,
         metrics_watch=target_module.hparams.metrics_watch,
         var_leads_metrics_watch=target_module.hparams.var_leads_metrics_watch,
-        args=target_module.hparams.args,
+        target_args=(
+            target_module.hparams.args or Namespace(model="graph_lam")
+        ),
         pretrained_components=list(components),
         allow_missing_compatibility_metadata=(
             allow_missing_compatibility_metadata
@@ -190,7 +196,6 @@ def load_selected_components(
         ),
         map_location="cpu",
         strict=True,
-        **_checkpoint_loading_kwargs(),
     )
 
 
@@ -515,8 +520,8 @@ def test_graph_compatibility_rejects_different_loaded_graph(tmp_path):
         )
 
 
-def test_full_restore_skips_transfer_compatibility_validation(tmp_path):
-    """Keep compatibility checks scoped to selective initialization."""
+def test_full_restore_preserves_source_compatibility_metadata(tmp_path):
+    """Keep full restores permissive without relabeling source weights."""
     source_datastore = DummyDatastore(n_grid_points=81)
     target_datastore = DummyDatastore(n_grid_points=81)
     create_flat_graph(source_datastore)
@@ -535,6 +540,7 @@ def test_full_restore_skips_transfer_compatibility_validation(tmp_path):
     target, target_config = build_module(target_datastore)
     checkpoint_path = tmp_path / "full_restore_graph_mismatch.ckpt"
     save_lightning_checkpoint(source, checkpoint_path)
+    source_checkpoint = torch.load(checkpoint_path, weights_only=False)
 
     loaded = DeterministicForecastingModule.load_from_checkpoint(
         checkpoint_path,
@@ -546,6 +552,114 @@ def test_full_restore_skips_transfer_compatibility_validation(tmp_path):
         **_checkpoint_loading_kwargs(),
     )
     assert_state_equal(loaded.state_dict(), source.state_dict())
+
+    restored_checkpoint_path = tmp_path / "restored_on_target_graph.ckpt"
+    save_lightning_checkpoint(loaded, restored_checkpoint_path)
+    restored_checkpoint = torch.load(
+        restored_checkpoint_path,
+        weights_only=False,
+    )
+    compatibility_key = "neural_lam_pretrained_compatibility"
+    assert (
+        restored_checkpoint[compatibility_key]
+        == (source_checkpoint[compatibility_key])
+    )
+    assert restored_checkpoint[compatibility_key] != (
+        target._get_pretrained_compatibility_metadata()
+    )
+
+    fresh_target, fresh_config = build_module(target_datastore)
+    with pytest.raises(
+        ValueError, match="incompatible with the target model graph"
+    ):
+        load_selected_components(
+            restored_checkpoint_path,
+            fresh_target,
+            fresh_config,
+            target_datastore,
+            components=("forecaster.predictor.processor",),
+        )
+
+    loaded.on_train_start()
+    trained_checkpoint_path = tmp_path / "trained_on_target_graph.ckpt"
+    save_lightning_checkpoint(loaded, trained_checkpoint_path)
+    trained_checkpoint = torch.load(
+        trained_checkpoint_path,
+        weights_only=False,
+    )
+    assert trained_checkpoint[compatibility_key] == (
+        target._get_pretrained_compatibility_metadata()
+    )
+
+
+def test_metadata_free_full_restore_remains_metadata_free(tmp_path):
+    """Do not relabel legacy weights during an ordinary restore and save."""
+    source_datastore = DummyDatastore(n_grid_points=81)
+    target_datastore = DummyDatastore(n_grid_points=81)
+    create_flat_graph(source_datastore)
+    create_flat_graph(target_datastore)
+    target_graph_path = (
+        Path(target_datastore.root_path)
+        / "graph"
+        / "1level"
+        / "m2m_features.pt"
+    )
+    target_features = torch.load(target_graph_path, weights_only=True)
+    target_features[0][0, 0] += 1
+    torch.save(target_features, target_graph_path)
+
+    source, _ = build_module(source_datastore)
+    target, target_config = build_module(target_datastore)
+    legacy_path = tmp_path / "metadata_free_source.ckpt"
+    save_lightning_checkpoint(source, legacy_path)
+    legacy_checkpoint = torch.load(legacy_path, weights_only=False)
+    del legacy_checkpoint["neural_lam_pretrained_compatibility"]
+    torch.save(legacy_checkpoint, legacy_path)
+
+    restored = DeterministicForecastingModule.load_from_checkpoint(
+        legacy_path,
+        forecaster=target.forecaster,
+        config=target_config,
+        datastore=target_datastore,
+        map_location="cpu",
+        strict=True,
+        **_checkpoint_loading_kwargs(),
+    )
+    resaved_path = tmp_path / "metadata_free_resaved.ckpt"
+    save_lightning_checkpoint(restored, resaved_path)
+    resaved = torch.load(resaved_path, weights_only=False)
+    assert "neural_lam_pretrained_compatibility" not in resaved
+
+    fresh_target, fresh_config = build_module(target_datastore)
+    with pytest.raises(ValueError, match="does not contain compatibility"):
+        load_selected_components(
+            resaved_path,
+            fresh_target,
+            fresh_config,
+            target_datastore,
+            components=("forecaster.predictor.processor",),
+        )
+
+
+def test_graph_fingerprint_is_independent_of_tensor_strides(
+    different_feature_datastores,
+):
+    """Hash equal graph tensors identically regardless of singleton strides."""
+    source_datastore, _ = different_feature_datastores
+    module, _ = build_module(source_datastore)
+    predictor = module.forecaster.predictor
+    canonical = torch.tensor([[0], [1]])
+    singleton_stride = torch.tensor([[0, 1]]).t()
+    assert canonical.stride() != singleton_stride.stride()
+    assert singleton_stride.contiguous().stride() == (1, 2)
+
+    predictor.g2m_edge_index = canonical
+    canonical_fingerprint = predictor._compute_graph_compatibility_fingerprint()
+    predictor.g2m_edge_index = singleton_stride
+    assert (
+        predictor._compute_graph_compatibility_fingerprint()
+        == canonical_fingerprint
+    )
 
 
 def test_graph_identity_is_stable_across_fp64_transfer(
@@ -583,6 +697,71 @@ def test_graph_identity_is_stable_across_fp64_transfer(
         loaded.forecaster.predictor.processor.parameters()
     ).flatten()[0]
     assert loaded_value.item() == precise_value
+
+
+@pytest.mark.parametrize(
+    ("source_model", "match"),
+    [
+        ("hi_lam", "source predictor 'hi_lam'"),
+        ([], "invalid source predictor identifier"),
+    ],
+)
+def test_legacy_override_rejects_invalid_source_identity(
+    different_feature_datastores, tmp_path, source_model, match
+):
+    """Do not let missing metadata hide a known predictor mismatch."""
+    source_datastore, target_datastore = different_feature_datastores
+    source, _ = build_module(
+        source_datastore,
+        args=Namespace(model=source_model),
+    )
+    target, target_config = build_module(target_datastore)
+    checkpoint_path = tmp_path / "known_hilam_source.ckpt"
+    save_lightning_checkpoint(source, checkpoint_path)
+    checkpoint = torch.load(checkpoint_path, weights_only=False)
+    del checkpoint["neural_lam_pretrained_compatibility"]
+    torch.save(checkpoint, checkpoint_path)
+
+    with pytest.raises(ValueError, match=match):
+        load_selected_components(
+            checkpoint_path,
+            target,
+            target_config,
+            target_datastore,
+            components=("forecaster.predictor.grid_embedder",),
+            allow_missing_compatibility_metadata=True,
+        )
+
+
+def test_direct_selective_load_requires_separate_target_args(
+    different_feature_datastores, tmp_path
+):
+    """Prevent target args from replacing source identity before validation."""
+    source_datastore, target_datastore = different_feature_datastores
+    source, _ = build_module(
+        source_datastore,
+        args=Namespace(model="hi_lam"),
+    )
+    target, target_config = build_module(target_datastore)
+    checkpoint_path = tmp_path / "direct_legacy_source.ckpt"
+    save_lightning_checkpoint(source, checkpoint_path)
+    checkpoint = torch.load(checkpoint_path, weights_only=False)
+    del checkpoint["neural_lam_pretrained_compatibility"]
+    torch.save(checkpoint, checkpoint_path)
+
+    with pytest.raises(ValueError, match="target_args must be provided"):
+        DeterministicForecastingModule.load_from_checkpoint(
+            checkpoint_path,
+            forecaster=target.forecaster,
+            config=target_config,
+            datastore=target_datastore,
+            args=Namespace(model="graph_lam"),
+            pretrained_components=["forecaster.predictor.grid_embedder"],
+            allow_missing_compatibility_metadata=True,
+            map_location="cpu",
+            strict=True,
+            **_checkpoint_loading_kwargs(),
+        )
 
 
 def test_model_behavior_mismatch_requires_explicit_override(

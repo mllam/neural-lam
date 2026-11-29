@@ -650,6 +650,8 @@ def fit(
         and not train_config.pretrained_checkpoint.strip()
     ):
         raise ValueError("pretrained_checkpoint must not be empty.")
+    if train_config.load is not None and not train_config.load.strip():
+        raise ValueError("load must not be empty.")
     has_pretrained_checkpoint = train_config.pretrained_checkpoint is not None
     has_pretrained_components = bool(train_config.pretrained_components)
     if has_pretrained_checkpoint != has_pretrained_components:
@@ -657,7 +659,7 @@ def fit(
             "pretrained_checkpoint and pretrained_components must be set "
             "together."
         )
-    if has_pretrained_checkpoint and train_config.load:
+    if has_pretrained_checkpoint and train_config.load is not None:
         raise ValueError(
             "pretrained_checkpoint cannot be combined with load: pretrained "
             "initialization starts a fresh run, while load resumes a run."
@@ -859,6 +861,10 @@ def fit(
         checkpoint_loader = cast(
             "Any", DeterministicForecastingModule.load_from_checkpoint
         )
+        transfer_module_kwargs = dict(module_kwargs)
+        transfer_module_kwargs["target_args"] = transfer_module_kwargs.pop(
+            "args"
+        )
         model = _load_trusted_checkpoint(
             checkpoint_loader,
             train_config.pretrained_checkpoint,
@@ -871,7 +877,7 @@ def fit(
             allow_incompatible_pretrained_behavior=(
                 train_config.allow_incompatible_pretrained_behavior
             ),
-            **module_kwargs,
+            **transfer_module_kwargs,
         )
     else:
         model = DeterministicForecastingModule(**module_kwargs)
