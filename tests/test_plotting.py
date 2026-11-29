@@ -19,7 +19,11 @@ from cartopy import crs as ccrs
 from neural_lam import config as nlconfig
 from neural_lam import vis
 from neural_lam.create_graph import create_graph_from_datastore
-from neural_lam.models import ARForecaster, ForecasterModule, GraphLAM
+from neural_lam.models import (
+    DeterministicARForecaster,
+    DeterministicForecastingModule,
+    GraphLAM,
+)
 from neural_lam.utils import get_integer_time
 from neural_lam.weather_dataset import WeatherDataset
 from tests.conftest import init_datastore_example
@@ -390,7 +394,10 @@ def test_plot_spatial_error_crop_to_interior_changes_extent() -> None:
     """Check interior cropping forwards interior lon/lat bounds."""
     datastore = init_datastore_example("dummydata")
     n_grid = datastore.num_grid_points
-    grid_shape = (datastore.grid_shape_state.x, datastore.grid_shape_state.y)
+    grid_shape = (
+        datastore.rectilinear_grid_shape.x,
+        datastore.rectilinear_grid_shape.y,
+    )
 
     boundary_mask = np.ones(grid_shape, dtype=int)
     boundary_mask[2:-2, 2:-2] = 0
@@ -479,15 +486,17 @@ def model_and_batch(tmp_path, time_step, time_unit, dummy_graph_dir):
 
     # Create config.
     config = nlconfig.NeuralLAMConfig(
-        datastore=nlconfig.DatastoreSelection(
-            kind=datastore.SHORT_NAME,
-            config_path=datastore.root_path,
-        ),
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        },
     )
 
     # Create model
     # First-party
-    from neural_lam.models import MODELS, ARForecaster
+    from neural_lam.models import MODELS, DeterministicARForecaster
 
     args = ModelArgs()
     predictor_class = MODELS["graph_lam"]
@@ -504,13 +513,14 @@ def model_and_batch(tmp_path, time_step, time_unit, dummy_graph_dir):
         output_clamping_lower=config.training.output_clamping.lower,
         output_clamping_upper=config.training.output_clamping.upper,
     )
-    forecaster = ARForecaster(predictor, datastore=datastore)
+    forecaster = DeterministicARForecaster(
+        predictor, datastore=datastore, config=config, loss=args.loss
+    )
 
-    model = ForecasterModule(
+    model = DeterministicForecastingModule(
         forecaster=forecaster,
         config=config,
         datastore=datastore,
-        loss=args.loss,
         restore_opt=args.restore_opt,
         n_example_pred=args.n_example_pred,
         val_steps_to_log=args.val_steps_to_log,
@@ -563,7 +573,7 @@ def test_plot_examples_integration_saves_figure(
     )
 
     # Generate prediction
-    (init_states, target, forcing_features, _batch_times) = batch
+    (init_states, target, forcing_features, _boundary, _batch_times) = batch
     prediction, _ = model.forecaster(init_states, forcing_features, target)
 
     # Rescale to original data scale
@@ -585,7 +595,7 @@ def test_plot_examples_integration_saves_figure(
     # Get first example.
     pred_slice = prediction_rescaled[0].detach()
     target_slice = target_rescaled[0].detach()
-    time_slice = batch[3][0]
+    time_slice = batch[4][0]
 
     # Create DataArrays.
     dataset = WeatherDataset(datastore=datastore, split="train")
@@ -702,7 +712,7 @@ def test_plot_examples_gif_integration(model_and_batch, monkeypatch):
 # Shared ModelArgs for metrics_watch regression tests (issue #302).
 # Kept at module level to avoid copy-paste duplication across tests.
 def _build_metrics_watch_module(datastore, config):
-    """Build a ForecasterModule wired for metrics_watch tests."""
+    """Build a DeterministicForecastingModule wired for metrics_watch tests."""
     predictor = GraphLAM(
         datastore=datastore,
         graph_name="1level",
@@ -716,12 +726,13 @@ def _build_metrics_watch_module(datastore, config):
         output_clamping_lower=config.training.output_clamping.lower,
         output_clamping_upper=config.training.output_clamping.upper,
     )
-    forecaster = ARForecaster(predictor, datastore)
-    return ForecasterModule(
+    forecaster = DeterministicARForecaster(
+        predictor, datastore, config=config, loss="mse"
+    )
+    return DeterministicForecastingModule(
         forecaster=forecaster,
         config=config,
         datastore=datastore,
-        loss="mse",
         lr=1.0e-3,
         restore_opt=False,
         n_example_pred=1,
@@ -746,10 +757,12 @@ def test_create_metric_log_dict_with_metrics_watch(dummy_graph_dir):
     shutil.copytree(dummy_graph_dir, datastore.root_path / "graph" / "1level")
 
     config = nlconfig.NeuralLAMConfig(
-        datastore=nlconfig.DatastoreSelection(
-            kind=datastore.SHORT_NAME,
-            config_path=datastore.root_path,
-        ),
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        },
     )
 
     model = _build_metrics_watch_module(datastore, config)
@@ -799,10 +812,12 @@ def test_aggregate_and_plot_metrics_with_metrics_watch(dummy_graph_dir):
     shutil.copytree(dummy_graph_dir, datastore.root_path / "graph" / "1level")
 
     config = nlconfig.NeuralLAMConfig(
-        datastore=nlconfig.DatastoreSelection(
-            kind=datastore.SHORT_NAME,
-            config_path=datastore.root_path,
-        ),
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        },
     )
 
     model = _build_metrics_watch_module(datastore, config)
@@ -870,10 +885,12 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     shutil.copytree(dummy_graph_dir, datastore.root_path / "graph" / "1level")
 
     config = nlconfig.NeuralLAMConfig(
-        datastore=nlconfig.DatastoreSelection(
-            kind=datastore.SHORT_NAME,
-            config_path=datastore.root_path,
-        ),
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        },
     )
 
     predictor = GraphLAM(
@@ -889,12 +906,13 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
         output_clamping_lower=config.training.output_clamping.lower,
         output_clamping_upper=config.training.output_clamping.upper,
     )
-    forecaster = ARForecaster(predictor, datastore)
-    model = ForecasterModule(
+    forecaster = DeterministicARForecaster(
+        predictor, datastore, config=config, loss="mse"
+    )
+    model = DeterministicForecastingModule(
         forecaster=forecaster,
         config=config,
         datastore=datastore,
-        loss="mse",
         lr=1.0e-3,
         restore_opt=False,
         n_example_pred=0,
@@ -926,7 +944,7 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     )
     prediction[:, 1] = 1.0  # only step 2 has a non-zero error
     target = torch.zeros(batch_size, pred_steps, num_grid_nodes, num_state_vars)
-    pred_std = torch.ones(num_state_vars)
+    pred_std = None  # This predictor does not output a standard deviation.
     time_step_loss = torch.zeros(pred_steps)
 
     model._compute_prediction_and_loss = MagicMock(
@@ -936,6 +954,7 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     dummy_batch = (
         torch.zeros(batch_size, 1, num_grid_nodes, num_state_vars),
         target,
+        torch.zeros(batch_size, 1, num_grid_nodes, 0),
         torch.zeros(batch_size, 1, num_grid_nodes, 0),
         torch.zeros(batch_size, dtype=torch.long),
     )

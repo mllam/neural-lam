@@ -18,7 +18,7 @@ from .config import (
     load_config_and_datastore,
 )
 from .create_graph_with_wmg import create_graph_from_datastore
-from .datastore.base import BaseDatastore, BaseRegularGridDatastore
+from .datastore.base import BaseDatastore
 from .train_model import Run
 
 
@@ -54,6 +54,7 @@ def train(
     ar_steps_eval: int = 10,
     n_example_pred: int = 1,
     create_gif: bool = False,
+    gradient_checkpointing: bool = False,
     logger: str = "wandb",
     logger_project: str = "neural_lam",
     logger_run_name: str | None = None,
@@ -65,9 +66,12 @@ def train(
     var_leads_metrics_watch: dict[int, list[int]] | str | None = None,
     num_past_forcing_steps: int = 1,
     num_future_forcing_steps: int = 1,
+    num_past_boundary_steps: int = 1,
+    num_future_boundary_steps: int = 1,
     load_single_member: bool = False,
     config: NeuralLAMConfig | None = None,
     datastore: BaseDatastore | None = None,
+    datastore_boundary: BaseDatastore | None = None,
 ) -> Run:
     """
     Train a Neural-LAM model programmatically.
@@ -134,6 +138,10 @@ def train(
         Number of qualitative example predictions to plot.
     create_gif : bool, default False
         Whether to generate GIF animations of prediction rollouts.
+    gradient_checkpointing : bool, default False
+        Whether to recompute the activations of each autoregressive training
+        step in the backward pass instead of storing them. Lowers peak memory
+        when ``ar_steps_train > 1``, at the cost of extra compute.
     logger : str, default "wandb"
         Experiment tracking logger ("wandb" or "mlflow").
     logger_project : str, default "neural_lam"
@@ -157,12 +165,18 @@ def train(
         Number of past forcing timesteps.
     num_future_forcing_steps : int, default 1
         Number of future forcing timesteps.
+    num_past_boundary_steps : int, default 1
+        Number of past boundary forcing timesteps.
+    num_future_boundary_steps : int, default 1
+        Number of future boundary forcing timesteps.
     load_single_member : bool, default False
         Whether to load only a single ensemble member.
     config : NeuralLAMConfig or None, optional
         Pre-loaded NeuralLAMConfig object.
     datastore : BaseDatastore or None, optional
         Pre-initialized Datastore instance.
+    datastore_boundary : BaseDatastore or None, optional
+        Pre-initialized boundary Datastore instance.
 
     Returns
     -------
@@ -216,10 +230,13 @@ def train(
         eval=eval,
         n_example_pred=n_example_pred,
         create_gif=create_gif,
+        gradient_checkpointing=gradient_checkpointing,
     )
     data_config = DataConfig(
         num_past_forcing_steps=num_past_forcing_steps,
         num_future_forcing_steps=num_future_forcing_steps,
+        num_past_boundary_steps=num_past_boundary_steps,
+        num_future_boundary_steps=num_future_boundary_steps,
         num_workers=num_workers,
         load_single_member=load_single_member,
     )
@@ -246,6 +263,7 @@ def train(
         logging_config=logging_config,
         config=config,
         datastore=datastore,
+        datastore_boundary=datastore_boundary,
         config_path=config_path,
     )
 
@@ -285,9 +303,12 @@ def evaluate(
     var_leads_metrics_watch: dict[int, list[int]] | str | None = None,
     num_past_forcing_steps: int = 1,
     num_future_forcing_steps: int = 1,
+    num_past_boundary_steps: int = 1,
+    num_future_boundary_steps: int = 1,
     load_single_member: bool = False,
     config: NeuralLAMConfig | None = None,
     datastore: BaseDatastore | None = None,
+    datastore_boundary: BaseDatastore | None = None,
 ) -> Run:
     """
     Evaluate a Neural-LAM model checkpoint programmatically.
@@ -349,6 +370,8 @@ def evaluate(
     data_config = DataConfig(
         num_past_forcing_steps=num_past_forcing_steps,
         num_future_forcing_steps=num_future_forcing_steps,
+        num_past_boundary_steps=num_past_boundary_steps,
+        num_future_boundary_steps=num_future_boundary_steps,
         num_workers=num_workers,
         load_single_member=load_single_member,
     )
@@ -375,6 +398,7 @@ def evaluate(
         logging_config=logging_config,
         config=config,
         datastore=datastore,
+        datastore_boundary=datastore_boundary,
         config_path=config_path,
     )
 
@@ -422,12 +446,7 @@ def create_graph(
             raise ValueError(
                 "Either datastore or config_path must be provided."
             )
-        _, datastore = load_config_and_datastore(config_path=config_path)
-
-    if not isinstance(datastore, BaseRegularGridDatastore):
-        raise TypeError(
-            f"Expected BaseRegularGridDatastore, got {type(datastore)}"
-        )
+        _, datastore, _ = load_config_and_datastore(config_path=config_path)
 
     if output_root_path is None:
         output_root_path = os.path.join(datastore.root_path, "graph", name)
