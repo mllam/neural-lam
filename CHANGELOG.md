@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix negative out-of-range index reporting, add key type validation, and validate window parameters and split in WeatherDataset [\#853](https://github.com/mllam/neural-lam/issues/853) @muskan-creates352
+- Fix WeatherDataset negative index error reporting and reject non-integer keys with TypeError [\#853](https://github.com/mllam/neural-lam/issues/853) @muskan-creates352
 
 - Fix shifted test spatial loss map titles and `spatial_loss_maps/loss_t{n}.pdf` filenames when `val_steps_to_log` contains steps outside the evaluation rollout [\#752](https://github.com/mllam/neural-lam/pull/752) @vikramsingh920
 

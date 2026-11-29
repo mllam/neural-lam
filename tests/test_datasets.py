@@ -348,31 +348,6 @@ def test_weather_dataset_non_integer_index_raises_type_error(invalid_key):
         _ = dataset[invalid_key]
 
 
-@pytest.mark.parametrize(
-    "param",
-    [
-        "num_past_forcing_steps",
-        "num_future_forcing_steps",
-        "num_past_boundary_steps",
-        "num_future_boundary_steps",
-    ],
-)
-@pytest.mark.parametrize("invalid_val", [-1, -5, "1", 1.5, True])
-def test_weather_dataset_window_parameter_validation_raises(param, invalid_val):
-    """Test that negative or non-integer window parameters raise ValueError."""
-    datastore = DummyDatastore(n_grid_points=4, n_timesteps=10)
-    with pytest.raises(ValueError, match="must be a non-negative integer"):
-        WeatherDataset(datastore=datastore, **{param: invalid_val})
-
-
-@pytest.mark.parametrize("invalid_split", ["foo", "eval", "training", ""])
-def test_weather_dataset_invalid_split_raises(invalid_split):
-    """Test that an invalid split name raises ValueError."""
-    datastore = DummyDatastore(n_grid_points=4, n_timesteps=10)
-    with pytest.raises(ValueError, match="split must be one of"):
-        WeatherDataset(datastore=datastore, split=invalid_split)
-
-
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
 def test_dataset_pickle_roundtrip(datastore_name):
     """With ``num_workers > 0`` `WeatherDataModule` uses the "spawn" start
