@@ -458,7 +458,6 @@ def main(
     assert time_step_unit == "hours", (
         "Only 'hours' time unit is supported by meps datastore."
     )
-    used_subsample_len = (65 // time_step_int) * time_step_int
 
     diff_means, diff_squares = [], []
     real_masks_standard = None
@@ -480,25 +479,14 @@ def main(
         # (B, num_times', num_grid_nodes, num_state_vars)
         batch = torch.cat((init_batch, target_batch), dim=1)
         # Note: batch contains only 1h-steps
-        stepped_batch = torch.cat(
-            [
-                batch[:, ss_i:used_subsample_len:time_step_int]
-                for ss_i in range(time_step_int)
-            ],
-            dim=0,
-        )
-        # (B', num_times, num_grid_nodes, num_state_vars),
-        # B' = step_length*B
-        batch_diffs = stepped_batch[:, 1:] - stepped_batch[:, :-1]
-        # (B', num_times-1, num_grid_nodes, num_state_vars)
+        batch_diffs = batch[:, time_step_int:] - batch[:, :-time_step_int]
+        # (B, num_times' - time_step_int, num_grid_nodes, num_state_vars)
         batch_diff_means = torch.mean(batch_diffs, dim=(1, 2)).cpu()
-        # (B', num_state_vars,)
+        # (B, num_state_vars)
         batch_diff_squares = torch.mean(batch_diffs**2, dim=(1, 2)).cpu()
-        # (B', num_state_vars,)
+        # (B, num_state_vars)
         if real_masks_standard is not None:
-            # stepped_batch stacks the time_step_int ss_i blocks along dim 0,
-            # so tile the mask (repeat, not repeat_interleave)
-            mask = real_masks_standard[batch_i].repeat(time_step_int)
+            mask = real_masks_standard[batch_i]
             batch_diff_means = batch_diff_means[mask]
             batch_diff_squares = batch_diff_squares[mask]
         diff_means.append(batch_diff_means)
@@ -527,8 +515,8 @@ def main(
                 )
             ]
 
-    diff_means = [torch.cat(diff_means, dim=0)]  # (B', num_state_vars,)
-    diff_squares = [torch.cat(diff_squares, dim=0)]  # (B', num_state_vars,)
+    diff_means = [torch.cat(diff_means, dim=0)]
+    diff_squares = [torch.cat(diff_squares, dim=0)]
 
     if rank == 0:
         save_stats(static_dir_path, diff_means, diff_squares, [], [], "diff")
