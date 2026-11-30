@@ -269,7 +269,12 @@ def build_forecaster(
     module_kwargs : dict[str, Any]
         Additional module settings, including evaluation ensemble size.
     """
+    gradient_checkpointing = getattr(args, "gradient_checkpointing", False)
     if isinstance(predictor, (GraphEFM, GraphEFMMultiScale)):
+        if gradient_checkpointing:
+            logger.warning(
+                "--gradient_checkpointing has no effect for Graph-EFM."
+            )
         defaults = TrainRunConfig()
         forecaster = GraphEFMForecaster(
             predictor,
@@ -290,7 +295,11 @@ def build_forecaster(
         )
     return (
         DeterministicARForecaster(
-            predictor, datastore, config=config, loss=args.loss
+            predictor,
+            datastore,
+            config=config,
+            loss=args.loss,
+            gradient_checkpointing=gradient_checkpointing,
         ),
         DeterministicForecastingModule,
         {},
@@ -586,6 +595,15 @@ def build_parser() -> ArgumentParser:
         default=2,
         help="Number of sanity validation steps to run before training",
     )
+    train_group.add_argument(
+        "--gradient_checkpointing",
+        action="store_true",
+        help=(
+            "For deterministic models, recompute autoregressive step "
+            "activations in the backward pass to reduce peak memory at "
+            "the cost of extra compute."
+        ),
+    )
 
     # Evaluation options
     eval_group = parser.add_argument_group("Evaluation Options")
@@ -740,8 +758,8 @@ def fit(
     """
     Run training or evaluation using strongly-typed configuration dataclasses.
 
-    Unspecified Graph-EFM options inherit checkpoint arguments when loading;
-    explicit options override them to support staged training.
+    Training and evaluation use the current run configuration. When loading
+    a checkpoint, use architecture settings that match its saved weights.
 
     Parameters
     ----------
@@ -770,6 +788,12 @@ def fit(
     Run
         Object containing paths to run outputs and saved checkpoints.
     """
+    if train_config.val_interval < 1:
+        raise ValueError(
+            "val_interval must be at least 1, got "
+            f"{train_config.val_interval}. Adjust --val_interval."
+        )
+
     for phase, max_steps in [
         ("train", train_config.ar_steps_train),
         ("val", train_config.ar_steps_eval),
@@ -885,8 +909,6 @@ def fit(
         **dataclasses.asdict(logging_config),
     )
 
-    # Build predictor and forecaster externally, then inject into
-    # DeterministicForecastingModule
     predictor_class = MODELS[model_config.model]
     predictor = build_predictor(predictor_class, hparams, config, datastore)
 
