@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support gradient checkpointing for Graph-EFM training rollouts
+  [\#920](https://github.com/mllam/neural-lam/pull/920) @Sir-Sloth-The-Lazy
+
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 
