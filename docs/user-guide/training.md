@@ -83,7 +83,13 @@ Graph-EFM options are CLI arguments:
 | `--kl_beta` | 1.0 | KL weight; zero skips the prior in the variational rollout |
 | `--crps_weight` | 0.0 | Fair CRPS weight; zero disables extra rollouts |
 | `--crps_members` | 2 | Independent prior trajectories for fair CRPS (at least two) |
+| `--crps_use_feature_weights` | off | Weight training CRPS by `training.state_feature_weighting` |
 | `--eval_ensemble_size` | 5 | Members sampled during validation and testing |
+
+Training CRPS sums variable scores by default, as in the Graph-EFM paper.
+With `--crps_use_feature_weights`, it sums the scores after applying the
+configured weights. Uniform weighting then averages the variables, so
+adjust `--crps_weight` if you want to keep the same overall scale.
 
 A starting curriculum is the hierarchical MEPS schedule from
 [Table 13 of the paper](https://arxiv.org/html/2406.04759v2#A9.T13):

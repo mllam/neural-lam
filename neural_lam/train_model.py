@@ -283,6 +283,11 @@ def build_forecaster(
             kl_beta=getattr(args, "kl_beta", defaults.kl_beta),
             crps_weight=getattr(args, "crps_weight", defaults.crps_weight),
             crps_members=getattr(args, "crps_members", defaults.crps_members),
+            crps_use_feature_weights=getattr(
+                args,
+                "crps_use_feature_weights",
+                defaults.crps_use_feature_weights,
+            ),
         )
         return (
             forecaster,
@@ -553,6 +558,12 @@ def build_parser() -> ArgumentParser:
             default=getattr(TrainRunConfig, name),
             help=f"Graph-EFM {name.replace('_', ' ')}",
         )
+
+    efm_group.add_argument(
+        "--crps_use_feature_weights",
+        action="store_true",
+        help="Apply configured state feature weights to training CRPS",
+    )
 
     # Training options
     train_group = parser.add_argument_group("Training Options")

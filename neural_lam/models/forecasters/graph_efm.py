@@ -11,7 +11,7 @@ import torch
 from ... import metrics
 from ...config import NeuralLAMConfig
 from ...datastore import BaseDatastore
-from ...loss_weighting import get_per_var_std
+from ...loss_weighting import get_per_var_std, get_state_feature_weighting
 from ..step_predictors.graph.graph_efm import BaseGraphEFM
 from .autoregressive import unroll_forecast
 from .probabilistic import BaseProbabilisticARForecaster
@@ -42,6 +42,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         kl_beta: float = 1.0,
         crps_weight: float = 0.0,
         crps_members: int = 2,
+        crps_use_feature_weights: bool = False,
     ) -> None:
         """
         Initialize the GraphEFMForecaster.
@@ -70,6 +71,15 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
             Weight of the KL term in the ELBO. When ``0`` the prior and KL
             are not computed at all (pure auto-encoder training); the prior
             network then receives gradients only if CRPS is enabled.
+        crps_use_feature_weights : bool, default False
+            Use the configured state feature weights when summing the CRPS
+            training loss over variables. Requires ``config``.
+
+        Raises
+        ------
+        ValueError
+            If an objective setting is invalid or the CRPS feature weights
+            are enabled without a config or contain invalid values.
         """
         super().__init__(predictor, datastore)
         if not torch.isfinite(torch.tensor(kl_beta)) or kl_beta < 0:
@@ -81,6 +91,25 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         self.kl_beta = kl_beta
         self.crps_weight = crps_weight
         self.crps_members = crps_members
+
+        crps_feature_weights = None
+        if crps_use_feature_weights:
+            if config is None:
+                raise ValueError("CRPS feature weights require a config")
+            crps_feature_weights = torch.tensor(
+                get_state_feature_weighting(config, datastore),
+                dtype=torch.float32,
+            )
+            if (
+                not torch.isfinite(crps_feature_weights).all()
+                or (crps_feature_weights < 0).any()
+            ):
+                raise ValueError(
+                    "CRPS feature weights must be finite and nonnegative"
+                )
+        self.register_buffer(
+            "crps_feature_weights", crps_feature_weights, persistent=False
+        )
         self.register_buffer(
             "per_var_std",
             get_per_var_std(config, datastore) if config is not None else None,
@@ -89,6 +118,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
 
     predictor: BaseGraphEFM
     per_var_std: torch.Tensor | None
+    crps_feature_weights: torch.Tensor | None
 
     def compute_training_loss(
         self,
@@ -110,9 +140,10 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         ``-likelihood + kl_beta * kl + crps_weight * crps``.
         Fair CRPS uses at least two additional prior trajectories, independent
         of the variational posterior rollout. It sums variables and averages
-        over interior grid nodes, forecast steps and batch. The variational
-        rollout advances on the predicted mean with boundary nodes
-        overwritten by the true state.
+        over interior grid nodes, forecast steps and batch. When configured,
+        it applies the feature weights before summing the variable axis.
+        The variational rollout advances on the predicted mean with boundary
+        nodes overwritten by the true state.
 
         Parameters
         ----------
@@ -245,13 +276,16 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
                 self.crps_members,
                 graph_emb=graph_emb,
             )
+            feature_weights = self.crps_feature_weights
             entry_crps = metrics.crps_ens_fair(
                 ensemble,
                 target_states,
                 mask=interior_mask_bool,
                 average_grid=True,
-                sum_vars=True,
+                sum_vars=feature_weights is None,
             )
+            if feature_weights is not None:
+                entry_crps = (entry_crps * feature_weights).sum(dim=-1)
             crps = entry_crps.mean()
             batch_loss = batch_loss + self.crps_weight * crps
             loss_components["crps"] = crps
