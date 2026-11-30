@@ -1,6 +1,8 @@
 # Third-party
+import numpy as np
 import pytest
 import torch
+import xarray as xr
 
 # First-party
 from neural_lam import config as nlconfig
@@ -185,3 +187,88 @@ def test_boundary_stack_order_matches_module_tiling():
             boundary[..., slots] - model.boundary_mean[feature]
         ) / model.boundary_std[feature]
         assert torch.allclose(norm_boundary[..., slots], expected)
+
+
+@pytest.mark.parametrize("use_boundary", [False, True])
+@pytest.mark.parametrize("per_grid", [False, True])
+@pytest.mark.parametrize("stat_order", ["grid_feature", "feature_grid"])
+@pytest.mark.parametrize("past,future", [(0, 0), (1, 2)])
+def test_windowed_normalization_preserves_grid_statistics(
+    monkeypatch, use_boundary, per_grid, stat_order, past, future
+):
+    """Window slots use the statistics of their own grid point and feature."""
+    datastore = DummyDatastore(n_grid_points=4, n_timesteps=12)
+    boundary = (
+        BoundaryDummyDatastore(n_grid_points=9, n_timesteps=12)
+        if use_boundary
+        else None
+    )
+    source = boundary if use_boundary else datastore
+    num_grid = source.num_grid_points
+    num_features = source.get_num_data_vars("forcing")
+    raw = source.ds["forcing"]
+    grid = xr.DataArray(np.arange(num_grid), dims="grid_index")
+    feature = xr.DataArray(np.arange(num_features), dims="forcing_feature")
+    time = xr.DataArray(np.arange(12), dims="time")
+    raw.values[...] = (
+        (100 * grid + 10 * feature + time).transpose(*raw.dims).values
+    )
+
+    mean = 10 * grid + feature if per_grid else feature
+    std = 2.0 ** (grid + feature) if per_grid else 2.0**feature
+    if per_grid and stat_order == "feature_grid":
+        mean = mean.transpose("forcing_feature", "grid_index")
+        std = std.transpose("forcing_feature", "grid_index")
+    stats = xr.Dataset({"forcing_mean": mean, "forcing_std": std})
+    get_original_stats = source.get_standardization_dataarray
+
+    def get_stats(category):
+        if category == "forcing":
+            return stats
+        return get_original_stats(category)
+
+    monkeypatch.setattr(source, "get_standardization_dataarray", get_stats)
+    model = _build_module(datastore, datastore_boundary=boundary)
+    dataset = WeatherDataset(
+        datastore,
+        datastore_boundary=boundary,
+        ar_steps=2,
+        num_past_forcing_steps=past,
+        num_future_forcing_steps=future,
+        num_past_boundary_steps=past,
+        num_future_boundary_steps=future,
+    )
+    batch = tuple(
+        torch.stack([dataset[index][part] for index in (0, 1)])
+        for part in range(5)
+    )
+    part = 3 if use_boundary else 2
+    raw_batch = batch[part].clone()
+    expected_np = np.empty(tuple(raw_batch.shape), dtype=np.float32)
+    target_indices = (
+        batch[4].numpy().astype("datetime64[ns]") - source.ds.time.values[0]
+    ) / np.timedelta64(1, "h")
+    window = past + future + 1
+    for sample in range(2):
+        for step in range(2):
+            for node in range(num_grid):
+                for var in range(num_features):
+                    location = node if per_grid else 0
+                    for slot, offset in enumerate(range(-past, future + 1)):
+                        value = (
+                            100 * node
+                            + 10 * var
+                            + target_indices[sample, step]
+                            + offset
+                        )
+                        expected_np[sample, step, node, var * window + slot] = (
+                            np.float32(value) - np.float32(10 * location + var)
+                        ) / np.float32(2.0 ** (location + var))
+    expected = torch.from_numpy(expected_np)
+
+    # The second call exercises reuse of the cached statistics.
+    for _ in range(2):
+        normalized = model.on_after_batch_transfer(batch, 0)
+        torch.testing.assert_close(normalized[part], expected, rtol=0, atol=0)
+        torch.testing.assert_close(batch[part], raw_batch, rtol=0, atol=0)
+        torch.testing.assert_close(normalized[4], batch[4], rtol=0, atol=0)

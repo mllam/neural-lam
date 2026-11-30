@@ -233,7 +233,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         if datastore.get_num_data_vars(category="forcing") > 0:
             da_forcing_stats = datastore.get_standardization_dataarray(
                 category="forcing"
-            )
+            ).transpose("grid_index", "forcing_feature", missing_dims="ignore")
             self.register_buffer(
                 "forcing_mean",
                 torch.tensor(
@@ -265,6 +265,8 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             da_boundary_stats = (
                 datastore_boundary.get_standardization_dataarray(
                     category="forcing"
+                ).transpose(
+                    "grid_index", "forcing_feature", missing_dims="ignore"
                 )
             )
             self.register_buffer(
@@ -383,8 +385,8 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         WeatherDataset returns unstandardized state, forcing and boundary;
         all three are normalized here so the work runs on the accelerator.
         Forcing and boundary share the same feature-major
-        ``(feature, window)`` stacking, so per-feature mean/std are tiled
-        once and cached.
+        ``(feature, window)`` stacking, so mean/std are tiled along the
+        feature axis once and cached.
 
         Parameters
         ----------
@@ -410,15 +412,15 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             if self.forcing_mean_tiled is None:
                 # Forcing is (..., num_forcing_vars * window_size).
                 # WeatherDataset stacks (forcing_feature, window)
-                # feature-major, so each per-feature mean/std is repeated
-                # window_size times. Tile once and cache as buffers rather
-                # than recomputing every batch.
+                # feature-major, so repeat each feature's statistics
+                # window_size times along the last axis and cache the
+                # result as buffers rather than recomputing every batch.
                 window_size = forcing.shape[-1] // self.forcing_mean.shape[-1]
                 self.forcing_mean_tiled = self.forcing_mean.repeat_interleave(
-                    window_size
+                    window_size, dim=-1
                 )
                 self.forcing_std_tiled = self.forcing_std.repeat_interleave(
-                    window_size
+                    window_size, dim=-1
                 )
             assert self.forcing_mean_tiled is not None
             assert self.forcing_std_tiled is not None
@@ -438,10 +440,10 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             if self.boundary_mean_tiled is None:
                 window_size = boundary.shape[-1] // self.boundary_mean.shape[-1]
                 self.boundary_mean_tiled = self.boundary_mean.repeat_interleave(
-                    window_size
+                    window_size, dim=-1
                 )
                 self.boundary_std_tiled = self.boundary_std.repeat_interleave(
-                    window_size
+                    window_size, dim=-1
                 )
             assert self.boundary_mean_tiled is not None
             assert self.boundary_std_tiled is not None
