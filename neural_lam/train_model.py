@@ -271,10 +271,6 @@ def build_forecaster(
     """
     gradient_checkpointing = getattr(args, "gradient_checkpointing", False)
     if isinstance(predictor, (GraphEFM, GraphEFMMultiScale)):
-        if gradient_checkpointing:
-            logger.warning(
-                "--gradient_checkpointing has no effect for Graph-EFM."
-            )
         defaults = TrainRunConfig()
         forecaster = GraphEFMForecaster(
             predictor,
@@ -283,6 +279,7 @@ def build_forecaster(
             kl_beta=getattr(args, "kl_beta", defaults.kl_beta),
             crps_weight=getattr(args, "crps_weight", defaults.crps_weight),
             crps_members=getattr(args, "crps_members", defaults.crps_members),
+            gradient_checkpointing=gradient_checkpointing,
         )
         return (
             forecaster,
@@ -599,9 +596,8 @@ def build_parser() -> ArgumentParser:
         "--gradient_checkpointing",
         action="store_true",
         help=(
-            "For deterministic models, recompute autoregressive step "
-            "activations in the backward pass to reduce peak memory at "
-            "the cost of extra compute."
+            "Recompute autoregressive step activations in the backward "
+            "pass to reduce peak memory at the cost of extra compute."
         ),
     )
 

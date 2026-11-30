@@ -14,7 +14,7 @@ A few of the key ones are outlined below:
 * `--ar_steps_train`: Number of time steps to unroll for when making predictions and computing the loss
 * `--ar_steps_eval`: Number of time steps to unroll for during validation steps
 * `--loss`: Which of the loss functions in `neural_lam/metrics.py` to train on
-* `--gradient_checkpointing`: For deterministic models, recompute autoregressive step activations in the backward pass to reduce peak memory at the cost of extra compute.
+* `--gradient_checkpointing`: Recompute autoregressive step activations in the backward pass to reduce peak memory at the cost of extra compute.
 
 Checkpoints of trained models are stored under `runs/<run-name>/checkpoints/`, alongside Lightning and logger outputs for the same run.
 The implemented models are:
@@ -69,6 +69,10 @@ encoder and latent prior. `--loss` applies to deterministic models;
 Graph-EFM always uses Gaussian negative log likelihood. Use `--output_std`
 to learn observation scales; otherwise they come from one-step difference
 statistics and configured feature weights.
+
+Use `--gradient_checkpointing` to reduce activation memory when training
+Graph-EFM. It recomputes steps in both the variational rollout and the prior
+rollouts used by CRPS during the backward pass.
 
 Graph-EFM options are CLI arguments:
 

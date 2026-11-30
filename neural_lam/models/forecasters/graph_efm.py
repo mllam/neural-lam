@@ -6,6 +6,7 @@ from typing import Any
 
 # Third-party
 import torch
+from torch.utils.checkpoint import checkpoint
 
 # Local
 from ... import metrics
@@ -42,6 +43,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         kl_beta: float = 1.0,
         crps_weight: float = 0.0,
         crps_members: int = 2,
+        gradient_checkpointing: bool = False,
     ) -> None:
         """
         Initialize the GraphEFMForecaster.
@@ -70,6 +72,9 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
             Weight of the KL term in the ELBO. When ``0`` the prior and KL
             are not computed at all (pure auto-encoder training); the prior
             network then receives gradients only if CRPS is enabled.
+        gradient_checkpointing : bool, default False
+            Recompute variational and prior steps during the backward pass
+            to reduce training activation memory.
         """
         super().__init__(predictor, datastore)
         if not torch.isfinite(torch.tensor(kl_beta)) or kl_beta < 0:
@@ -81,6 +86,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         self.kl_beta = kl_beta
         self.crps_weight = crps_weight
         self.crps_members = crps_members
+        self.gradient_checkpointing = gradient_checkpointing
         self.register_buffer(
             "per_var_std",
             get_per_var_std(config, datastore) if config is not None else None,
@@ -89,6 +95,20 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
 
     predictor: BaseGraphEFM
     per_var_std: torch.Tensor | None
+
+    def _checkpoint_steps(self) -> bool:
+        """Return whether to recompute steps during training backpropagation.
+
+        Returns
+        -------
+        bool
+            Whether gradient checkpointing is enabled for this rollout.
+        """
+        return (
+            self.gradient_checkpointing
+            and self.training
+            and torch.is_grad_enabled()
+        )
 
     def compute_training_loss(
         self,
@@ -162,6 +182,13 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         prev_state = init_states[:, 1]
         pred_steps = forcing_features.shape[1]
         compute_kl = self.kl_beta > 0
+        posterior_step = partial(
+            predictor.posterior_step, compute_prior=compute_kl
+        )
+        if self._checkpoint_steps():
+            posterior_step = partial(
+                checkpoint, posterior_step, use_reentrant=False
+            )
 
         # The graph embedding depends only on static features, so it is
         # constant across the rollout and computed once here.
@@ -177,13 +204,12 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
             # Posterior latent (conditioned on target), reconstruction, and
             # -- when a KL term is needed -- the prior, in one predictor call.
             prior_dist, var_posterior_dist, pred_mean, pred_std = (
-                predictor.posterior_step(
+                posterior_step(
                     prev_state,
                     prev_prev_state,
                     forcing,
                     target_state,
                     graph_emb,
-                    compute_prior=compute_kl,
                 )
             )
             if pred_std is None:
@@ -305,5 +331,6 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
                 boundary_states,
                 self.boundary_mask,
                 self.interior_mask,
+                gradient_checkpointing=self._checkpoint_steps(),
             ),
         )
