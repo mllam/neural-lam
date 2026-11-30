@@ -331,14 +331,6 @@ class TrainRunConfig:
 
     Attributes
     ----------
-    kl_beta : float, default 1.0
-        Graph-EFM KL weight; defaults to 1.0.
-    crps_weight : float, default 0.0
-        Graph-EFM fair CRPS weight; defaults to 0.0.
-    crps_members : int, default 2
-        Independent prior trajectories for fair CRPS; defaults to 2.
-    eval_ensemble_size : int, default 5
-        Graph-EFM evaluation ensemble size; defaults to 5.
     epochs : int, default 200
         Number of training epochs.
     batch_size : int, default 4
@@ -377,12 +369,16 @@ class TrainRunConfig:
         Whether to recompute the activations of each autoregressive training
         step in the backward pass instead of storing them. Lowers peak memory
         when ``ar_steps_train > 1``, at the cost of extra compute.
+    kl_beta : float, default 1.0
+        Graph-EFM KL weight; defaults to 1.0.
+    crps_weight : float, default 0.0
+        Graph-EFM fair CRPS weight; defaults to 0.0.
+    crps_members : int, default 2
+        Independent prior trajectories for fair CRPS; defaults to 2.
+    eval_ensemble_size : int, default 5
+        Graph-EFM evaluation ensemble size; defaults to 5.
     """
 
-    kl_beta: float = 1.0
-    crps_weight: float = 0.0
-    crps_members: int = 2
-    eval_ensemble_size: int = 5
     epochs: int = 200
     batch_size: int = 4
     ar_steps_train: int = 1
@@ -405,6 +401,10 @@ class TrainRunConfig:
     n_example_pred: int = 1
     create_gif: bool = False
     gradient_checkpointing: bool = False
+    kl_beta: float = 1.0
+    crps_weight: float = 0.0
+    crps_members: int = 2
+    eval_ensemble_size: int = 5
 
 
 @dataclasses.dataclass
