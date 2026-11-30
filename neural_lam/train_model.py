@@ -7,7 +7,12 @@ import os
 import random
 import shutil
 import time
-from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser, Namespace
+from argparse import (
+    ArgumentDefaultsHelpFormatter,
+    ArgumentParser,
+    BooleanOptionalAction,
+    Namespace,
+)
 from pathlib import Path
 from typing import Any, cast
 
@@ -38,10 +43,16 @@ from .datastore.base import BaseDatastore
 from .gnn_layers import GNN_TYPES
 from .models import (
     MODELS,
+    BaseForecaster,
     BaseHiGraphModel,
     DeterministicARForecaster,
     DeterministicForecastingModule,
+    GraphEFM,
+    GraphEFMForecaster,
+    GraphEFMMultiScale,
+    ProbabilisticForecastingModule,
 )
+from .models.modules.base import BaseForecastingModule
 from .weather_dataset import WeatherDataModule
 
 if hasattr(torch.serialization, "add_safe_globals"):
@@ -85,6 +96,87 @@ class Run:
         return self.plot_dir / f"example_plots_{example_i}"
 
 
+def build_graph_efm_predictor(
+    predictor_class: type,
+    args: Namespace,
+    config: NeuralLAMConfig,
+    datastore: BaseDatastore,
+) -> Any:
+    """Instantiate a Graph-EFM predictor from CLI architecture options.
+
+    Parameters
+    ----------
+    predictor_class : type
+        Hierarchical or multiscale Graph-EFM predictor class.
+    args : Namespace
+        Architecture and forcing-window options.
+    config : NeuralLAMConfig
+        Output clamping configuration.
+    datastore : BaseDatastore
+        Graph features and standardization statistics.
+
+    Returns
+    -------
+    BaseGraphEFM
+        Configured Graph-EFM predictor.
+
+    Raises
+    ------
+    ValueError
+        If the predictor class is not a supported Graph-EFM variant.
+    """
+    if issubclass(predictor_class, GraphEFM):
+        prefix = "intra_level"
+    elif issubclass(predictor_class, GraphEFMMultiScale):
+        prefix = "m2m"
+    else:
+        raise ValueError(
+            f"Unsupported Graph-EFM predictor: {predictor_class.__name__}"
+        )
+
+    defaults = ModelConfig()
+    ignored = {
+        name: getattr(defaults, name)
+        for name in (
+            "processor_layers",
+            "mesh_aggr",
+            "mesh_up_gnn_type",
+            "mesh_down_gnn_type",
+        )
+    }
+    ignored["loss"] = TrainRunConfig().loss
+    for name, default in ignored.items():
+        if getattr(args, name, default) != default:
+            logger.warning(
+                "--{} has no effect for Graph-EFM; use the "
+                "Graph-EFM CLI options instead.",
+                name,
+            )
+    layers = {
+        f"{part}_{prefix}_layers": getattr(
+            args, f"{part}_layers", getattr(defaults, f"{part}_layers")
+        )
+        for part in ("prior", "encoder", "decoder")
+    }
+    return predictor_class(
+        datastore=datastore,
+        graph_name=args.graph,
+        hidden_dim=args.hidden_dim,
+        hidden_layers=args.hidden_layers,
+        latent_dim=getattr(args, "latent_dim", defaults.latent_dim),
+        learn_prior=getattr(args, "learn_prior", defaults.learn_prior),
+        prior_dist=getattr(args, "prior_dist", defaults.prior_dist),
+        num_past_forcing_steps=args.num_past_forcing_steps,
+        num_future_forcing_steps=args.num_future_forcing_steps,
+        output_std=args.output_std,
+        output_clamping_lower=config.training.output_clamping.lower,
+        output_clamping_upper=config.training.output_clamping.upper,
+        g2m_gnn_type=getattr(args, "g2m_gnn_type", "InteractionNet"),
+        m2g_gnn_type=getattr(args, "m2g_gnn_type", "InteractionNet"),
+        **layers,
+    )
+
+
 def build_predictor(
     predictor_class: type,
     args: Namespace,
@@ -98,8 +190,28 @@ def build_predictor(
     subclasses, gating on the class hierarchy so that future hierarchical
     models are covered without maintaining a model-name list. GNN type
     arguments fall back to ``InteractionNet`` for checkpoints saved before
-    those CLI flags existed.
+    those CLI flags existed. Graph-EFM delegates to its own builder.
+
+    Parameters
+    ----------
+    predictor_class : type
+        Step predictor class selected from ``MODELS``.
+    args : Namespace
+        Architecture and forcing-window arguments.
+    config : NeuralLAMConfig
+        Output clamping settings.
+    datastore : BaseDatastore
+        Grid features, graph location and standardization statistics.
+
+    Returns
+    -------
+    StepPredictor
+        Predictor configured for its graph family.
     """
+    if issubclass(predictor_class, (GraphEFM, GraphEFMMultiScale)):
+        return build_graph_efm_predictor(
+            predictor_class, args, config, datastore
+        )
     kwargs = dict(
         datastore=datastore,
         graph_name=args.graph,
@@ -125,6 +237,80 @@ def build_predictor(
     return predictor_class(**kwargs)
 
 
+def build_forecaster(
+    args: Namespace,
+    config: NeuralLAMConfig,
+    datastore: BaseDatastore,
+    predictor: Any,
+) -> tuple[
+    BaseForecaster,
+    type[BaseForecastingModule],
+    dict[str, Any],
+]:
+    """Select the forecaster and Lightning module for a predictor.
+
+    Parameters
+    ----------
+    args : Namespace
+        Run arguments, including the deterministic loss selection.
+    config : NeuralLAMConfig
+        Architecture and training objective settings.
+    datastore : BaseDatastore
+        Grid metadata and standardization statistics.
+    predictor : StepPredictor
+        Predictor created by ``build_predictor``.
+
+    Returns
+    -------
+    forecaster : BaseForecaster
+        Deterministic rollout or Graph-EFM variational forecaster.
+    module_class : type
+        Lightning module matching the forecast family.
+    module_kwargs : dict[str, Any]
+        Additional module settings, including evaluation ensemble size.
+    """
+    gradient_checkpointing = getattr(args, "gradient_checkpointing", False)
+    if isinstance(predictor, (GraphEFM, GraphEFMMultiScale)):
+        if gradient_checkpointing:
+            logger.warning(
+                "--gradient_checkpointing has no effect for Graph-EFM."
+            )
+        defaults = TrainRunConfig()
+        forecaster = GraphEFMForecaster(
+            predictor,
+            datastore,
+            config=config,
+            kl_beta=getattr(args, "kl_beta", defaults.kl_beta),
+            crps_weight=getattr(args, "crps_weight", defaults.crps_weight),
+            crps_members=getattr(args, "crps_members", defaults.crps_members),
+            crps_use_feature_weights=getattr(
+                args,
+                "crps_use_feature_weights",
+                defaults.crps_use_feature_weights,
+            ),
+        )
+        return (
+            forecaster,
+            ProbabilisticForecastingModule,
+            {
+                "eval_ensemble_size": getattr(
+                    args, "eval_ensemble_size", defaults.eval_ensemble_size
+                )
+            },
+        )
+    return (
+        DeterministicARForecaster(
+            predictor,
+            datastore,
+            config=config,
+            loss=args.loss,
+            gradient_checkpointing=gradient_checkpointing,
+        ),
+        DeterministicForecastingModule,
+        {},
+    )
+
+
 class AdaptiveHelpFormatter(ArgumentDefaultsHelpFormatter):
     """``--help`` formatter that scales the column width to the terminal."""
 
@@ -145,14 +331,15 @@ def load_forecasting_module_from_checkpoint(
     config: NeuralLAMConfig,
     datastore: BaseDatastore,
     datastore_boundary: BaseDatastore | None = None,
-) -> DeterministicForecastingModule:
+) -> BaseForecastingModule:
     """
-    Reconstruct a DeterministicForecastingModule from a checkpoint without
+    Reconstruct a forecasting module from a checkpoint without
     requiring the caller to know the original architecture kwargs.
 
     The checkpoint must have been saved with args in hyper_parameters (i.e.
     created via train_model.main), so that model class and architecture kwargs
-    can be recovered automatically.
+    can be recovered automatically. Graph-EFM architecture and objective options
+    are restored from the saved arguments.
 
     Parameters
     ----------
@@ -168,22 +355,24 @@ def load_forecasting_module_from_checkpoint(
 
     Returns
     -------
-    DeterministicForecastingModule
+    DeterministicForecastingModule or ProbabilisticForecastingModule
         The restored module.
     """
     ckpt = torch.load(ckpt_path, weights_only=False)
     args = ckpt["hyper_parameters"]["args"]
     predictor_class = MODELS[args.model]
+    is_graph_efm = issubclass(predictor_class, (GraphEFM, GraphEFMMultiScale))
     predictor = build_predictor(predictor_class, args, config, datastore)
-    forecaster = DeterministicARForecaster(
-        predictor, datastore, config=config, loss=args.loss
+    forecaster, module_class, _ = build_forecaster(
+        args, config, datastore, predictor
     )
-    return DeterministicForecastingModule.load_from_checkpoint(
+    return module_class.load_from_checkpoint(
         ckpt_path,
         forecaster=forecaster,
         datastore=datastore,
         datastore_boundary=datastore_boundary,
         weights_only=False,
+        **({"config": config} if is_graph_efm else {}),
     )
 
 
@@ -332,6 +521,50 @@ def build_parser() -> ArgumentParser:
         "hard-codes its mesh-down GNN type",
     )
 
+    efm_group = parser.add_argument_group("Graph-EFM Options")
+    for name in (
+        "latent_dim",
+        "prior_layers",
+        "encoder_layers",
+        "decoder_layers",
+    ):
+        efm_group.add_argument(
+            f"--{name}",
+            type=int,
+            default=getattr(ModelConfig, name),
+            help=f"Graph-EFM {name.replace('_', ' ')}",
+        )
+    efm_group.add_argument(
+        "--learn_prior",
+        action=BooleanOptionalAction,
+        default=ModelConfig.learn_prior,
+        help="Learn the latent prior",
+    )
+    efm_group.add_argument(
+        "--prior_dist",
+        choices=["isotropic", "diagonal"],
+        default=ModelConfig.prior_dist,
+        help="Prior covariance",
+    )
+    for name, arg_type in (
+        ("kl_beta", float),
+        ("crps_weight", float),
+        ("crps_members", int),
+        ("eval_ensemble_size", int),
+    ):
+        efm_group.add_argument(
+            f"--{name}",
+            type=arg_type,
+            default=getattr(TrainRunConfig, name),
+            help=f"Graph-EFM {name.replace('_', ' ')}",
+        )
+
+    efm_group.add_argument(
+        "--crps_use_feature_weights",
+        action="store_true",
+        help="Apply configured state feature weights to training CRPS",
+    )
+
     # Training options
     train_group = parser.add_argument_group("Training Options")
     train_group.add_argument(
@@ -354,7 +587,8 @@ def build_parser() -> ArgumentParser:
         "--loss",
         type=str,
         default="wmse",
-        help="Loss function to use, see metric.py",
+        help="Deterministic loss function, see metrics.py. Graph-EFM uses "
+        "a Gaussian likelihood with --kl_beta and --crps_weight.",
     )
     train_group.add_argument(
         "--lr", type=float, default=1e-3, help="learning rate"
@@ -376,9 +610,9 @@ def build_parser() -> ArgumentParser:
         "--gradient_checkpointing",
         action="store_true",
         help=(
-            "If set, recompute the activations of each autoregressive step "
-            "in the backward pass instead of storing them. Lowers peak "
-            "memory when --ar_steps_train > 1, at the cost of extra compute."
+            "For deterministic models, recompute autoregressive step "
+            "activations in the backward pass to reduce peak memory at "
+            "the cost of extra compute."
         ),
     )
 
@@ -535,6 +769,9 @@ def fit(
     """
     Run training or evaluation using strongly-typed configuration dataclasses.
 
+    Training and evaluation use the current run configuration. When loading
+    a checkpoint, use architecture settings that match its saved weights.
+
     Parameters
     ----------
     model_config : ModelConfig
@@ -683,8 +920,6 @@ def fit(
         **dataclasses.asdict(logging_config),
     )
 
-    # Build predictor and forecaster externally, then inject into
-    # DeterministicForecastingModule
     predictor_class = MODELS[model_config.model]
     predictor = build_predictor(predictor_class, hparams, config, datastore)
 
@@ -693,15 +928,11 @@ def fit(
             f"The {model_config.model} model cannot be trained. Run with "
             "--eval <val/test> to evaluate a baseline."
         )
-    forecaster = DeterministicARForecaster(
-        predictor,
-        datastore,
-        config=config,
-        loss=train_config.loss,
-        gradient_checkpointing=train_config.gradient_checkpointing,
+    forecaster, module_class, module_kwargs = build_forecaster(
+        hparams, config, datastore, predictor
     )
 
-    model = DeterministicForecastingModule(
+    model = module_class(
         forecaster=forecaster,
         config=config,
         datastore=datastore,
@@ -715,15 +946,24 @@ def fit(
         metrics_watch=train_config.metrics_watch,
         var_leads_metrics_watch=train_config.var_leads_metrics_watch,
         args=hparams,
+        **module_kwargs,
     )
 
     prefix = f"eval-{train_config.eval}-" if train_config.eval else "train-"
     if logging_config.logger_run_name:
         run_name = logging_config.logger_run_name
     else:
+        if isinstance(forecaster, GraphEFMForecaster):
+            prob = hparams
+            layers = (
+                f"p{prob.prior_layers}-e{prob.encoder_layers}"
+                f"-d{prob.decoder_layers}"
+            )
+        else:
+            layers = str(model_config.processor_layers)
         run_name = (
             f"{prefix}{model_config.model}-"
-            f"{model_config.processor_layers}x{model_config.hidden_dim}-"
+            f"{layers}x{model_config.hidden_dim}-"
             f"{time.strftime('%m_%d_%H')}-{random_run_id:04d}"
         )
 
@@ -758,7 +998,18 @@ def fit(
         max_epochs=train_config.epochs,
         deterministic=True,
         default_root_dir=run_dir,
-        strategy="auto",
+        strategy=utils.training_strategy(
+            devices,
+            compute_config.num_nodes,
+            # The learned prior receives gradients through KL or CRPS.
+            find_unused_parameters=(
+                not train_config.eval
+                and isinstance(forecaster, GraphEFMForecaster)
+                and model_config.learn_prior
+                and forecaster.kl_beta == 0
+                and forecaster.crps_weight == 0
+            ),
+        ),
         accelerator=device_name,
         num_nodes=compute_config.num_nodes,
         devices=devices,

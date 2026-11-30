@@ -14,7 +14,7 @@ A few of the key ones are outlined below:
 * `--ar_steps_train`: Number of time steps to unroll for when making predictions and computing the loss
 * `--ar_steps_eval`: Number of time steps to unroll for during validation steps
 * `--loss`: Which of the loss functions in `neural_lam/metrics.py` to train on
-* `--gradient_checkpointing`: Recompute the activations of each autoregressive step in the backward pass instead of storing them, lowers peak memory when `--ar_steps_train` > 1 at the cost of extra compute
+* `--gradient_checkpointing`: For deterministic models, recompute autoregressive step activations in the backward pass to reduce peak memory at the cost of extra compute.
 
 Checkpoints of trained models are stored under `runs/<run-name>/checkpoints/`, alongside Lightning and logger outputs for the same run.
 The implemented models are:
@@ -53,6 +53,68 @@ To train Hi-LAM-Parallel use
 ```
 python -m neural_lam.train_model --model hi_lam_parallel --graph hierarchical ...
 ```
+
+### Graph-EFM
+
+Graph-EFM is a latent-variable ensemble forecasting model that generates
+spatially coherent weather scenarios with one network pass per forecast step.
+Use `--model graph_efm --graph hierarchical` for a hierarchical mesh or
+`--model graph_efm_ms --graph multiscale` for a flat multiscale mesh.
+The [Graph-EFM paper](https://arxiv.org/abs/2406.04759) describes the model
+and its staged training procedure.
+
+The variational objective combines a Gaussian reconstruction likelihood with
+`--kl_beta` times the KL divergence between the target-conditioned variational
+encoder and latent prior. `--loss` applies to deterministic models;
+Graph-EFM always uses Gaussian negative log likelihood. Use `--output_std`
+to learn observation scales; otherwise they come from one-step difference
+statistics and configured feature weights.
+
+Graph-EFM options are CLI arguments:
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `--latent_dim` | `--hidden_dim` | Latent size at each latent mesh node |
+| `--prior_layers` | 2 | Prior mesh depth |
+| `--encoder_layers` | 2 | Variational encoder mesh depth |
+| `--decoder_layers` | 4 | Decoder mesh depth |
+| `--learn_prior` / `--no-learn_prior` | learned | Learned or standard normal prior |
+| `--prior_dist` | isotropic | Isotropic or diagonal prior covariance |
+| `--kl_beta` | 1.0 | KL weight; zero skips the prior in the variational rollout |
+| `--crps_weight` | 0.0 | Fair CRPS weight; zero disables extra rollouts |
+| `--crps_members` | 2 | Independent prior trajectories for fair CRPS (at least two) |
+| `--crps_use_feature_weights` | off | Weight training CRPS by `training.state_feature_weighting` |
+| `--eval_ensemble_size` | 5 | Members sampled during validation and testing |
+
+Training CRPS sums variable scores by default, as in the Graph-EFM paper.
+With `--crps_use_feature_weights`, it sums the scores after applying the
+configured weights. Uniform weighting then averages the variables, so
+adjust `--crps_weight` if you want to keep the same overall scale.
+
+A starting curriculum is the hierarchical MEPS schedule from
+[Table 13 of the paper](https://arxiv.org/html/2406.04759v2#A9.T13):
+
+| Stage | Epochs in stage | Learning rate | Rollout steps | KL weight | CRPS weight |
+| --- | --- | --- | --- | --- | --- |
+| Autoencoder warm-up | 300 | 1e-3 | 1 | 0 | 0 |
+| Learn prior | 100 | 1e-3 | 1 | 1 | 0 |
+| Longer rollouts | 200 | 5e-4 | 4 | 1 | 0 |
+| Calibrate ensembles | 50 | 5e-4 | 4 | 1 | 1e6 |
+| Extend lead time | 100 | 5e-4 | 6 | 1 | 1e6 |
+
+Tune these weights for your dataset and observation scales. To change stage,
+load the previous checkpoint and set the new objective and rollout options:
+
+```bash
+python -m neural_lam.train_model --config_path <config> \
+  --model graph_efm --graph hierarchical --load <warmup.ckpt> \
+  --kl_beta 1 --crps_weight 0 --ar_steps_train 1 --lr 1e-3 --epochs 400
+```
+
+Repeat the checkpoint's non-default architecture options when using
+`--load`. Set `--epochs` to the cumulative target (400 after the first
+two stages above). Omit `--restore_opt` when starting a new stage with
+a different learning rate.
 
 ### Persistence
 
