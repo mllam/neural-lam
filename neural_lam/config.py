@@ -116,6 +116,7 @@ class TrainingConfig:
     state_feature_weighting: (
         ManualStateFeatureWeighting | UniformFeatureWeighting
     ) = dataclasses.field(default_factory=UniformFeatureWeighting)
+    crps_use_feature_weights: bool = False
 
     output_clamping: OutputClamping = dataclasses.field(
         default_factory=OutputClamping

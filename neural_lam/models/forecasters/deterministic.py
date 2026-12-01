@@ -9,10 +9,12 @@ import torch
 from ... import metrics
 from ...config import NeuralLAMConfig
 from ...datastore import BaseDatastore
-from ...loss_weighting import get_per_var_std
+from ...loss_weighting import get_per_var_std, get_state_feature_weighting
 from ..step_predictors.base import StepPredictor
 from .autoregressive import unroll_forecast
 from .base import BaseForecaster
+
+
 
 
 class BaseDeterministicForecaster(BaseForecaster):
@@ -36,6 +38,7 @@ class BaseDeterministicForecaster(BaseForecaster):
         datastore: BaseDatastore,
         config: NeuralLAMConfig | None = None,
         loss: str = "wmse",
+        crps_use_feature_weights: bool = False,
     ) -> None:
         """
         Set up the scoring rule and the constant ``pred_std`` fallback.
@@ -69,6 +72,17 @@ class BaseDeterministicForecaster(BaseForecaster):
             else None
         )
         self.register_buffer("per_var_std", per_var_std, persistent=False)
+
+        # Compute CRPS feature weights if requested
+        if config is not None and crps_use_feature_weights:
+            weights = get_state_feature_weighting(config=config, datastore=datastore)
+            self.register_buffer(
+                "crps_feature_weights",
+                torch.tensor(weights, dtype=torch.float32),
+                persistent=False,
+            )
+        else:
+            self.crps_feature_weights = None
 
     def compute_training_loss(
         self,
@@ -243,6 +257,28 @@ class BaseDeterministicForecaster(BaseForecaster):
             ``per_var_std`` fallback is available; see ``_resolve_pred_std``.
         """
         pred_std = self._resolve_pred_std(pred_std)
+        # Apply CRPS feature weights if enabled
+        if self.crps_use_feature_weights and self.crps_feature_weights is not None:
+            # Get per-variable CRPS (average over grid, keep variable dimension)
+            per_var_crps = self.loss(
+                prediction,
+                target_states,
+                pred_std,
+                mask=mask,
+                average_grid=True,
+                sum_vars=False,
+            )
+            # Weight each variable's CRPS by the configured feature weight
+            # self.crps_feature_weights has shape (num_state_vars,)
+            # per_var_crps has shape (..., num_state_vars)
+            weighted_crps = per_var_crps * self.crps_feature_weights
+            # Apply the variable reduction as specified by sum_vars
+            if sum_vars:
+                result = weighted_crps.sum(dim=-1)
+            else:
+                result = weighted_crps
+            return result
+
         return self.loss(
             prediction,
             target_states,
@@ -270,6 +306,7 @@ class DeterministicARForecaster(BaseDeterministicForecaster):
         config: NeuralLAMConfig | None = None,
         loss: str = "wmse",
         gradient_checkpointing: bool = False,
+        crps_use_feature_weights: bool = False,
     ) -> None:
         """
         Initialize the DeterministicARForecaster.
@@ -296,9 +333,17 @@ class DeterministicARForecaster(BaseDeterministicForecaster):
             the backward pass instead of stored. Lowers peak memory when
             unrolling more than one step, at the cost of extra compute.
         """
-        super().__init__(datastore=datastore, config=config, loss=loss)
+        super().__init__(
+            datastore=datastore,
+            config=config,
+            loss=loss,
+            crps_use_feature_weights=crps_use_feature_weights,
+        )
         self.predictor = predictor
         self.gradient_checkpointing = bool(gradient_checkpointing)
+
+    # Pass crps_use_feature_weights to parent
+    # This is handled by the __init__ argument and passed via super().__init__
 
     @property
     def predicts_std(self) -> bool:

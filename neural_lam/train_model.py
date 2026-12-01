@@ -176,7 +176,8 @@ def load_forecasting_module_from_checkpoint(
     predictor_class = MODELS[args.model]
     predictor = build_predictor(predictor_class, args, config, datastore)
     forecaster = DeterministicARForecaster(
-        predictor, datastore, config=config, loss=args.loss
+        predictor, datastore, config=config, loss=args.loss,
+        crps_use_feature_weights=args.crps_use_feature_weights,
     )
     return DeterministicForecastingModule.load_from_checkpoint(
         ckpt_path,
@@ -355,6 +356,12 @@ def build_parser() -> ArgumentParser:
         type=str,
         default="wmse",
         help="Loss function to use, see metric.py",
+    )
+    train_group.add_argument(
+        "--crps-use-feature-weights",
+        action="store_true",
+        default=False,
+        help="If set, apply per-variable feature weights to the CRPS training loss.",
     )
     train_group.add_argument(
         "--lr", type=float, default=1e-3, help="learning rate"
@@ -699,6 +706,7 @@ def fit(
         config=config,
         loss=train_config.loss,
         gradient_checkpointing=train_config.gradient_checkpointing,
+        crps_use_feature_weights=train_config.crps_use_feature_weights,
     )
 
     model = DeterministicForecastingModule(
