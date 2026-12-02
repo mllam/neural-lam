@@ -12,6 +12,7 @@ from torch import nn
 # Local
 from .... import utils
 from ....datastore import BaseDatastore
+from ....utils.state_stats import state_stat_values
 from ...latent import (
     ConstantLatentEncoder,
     GraphLatentDecoder,
@@ -136,7 +137,7 @@ class BaseGraphEFM(StepPredictor):
         self.register_buffer(
             "diff_mean",
             torch.tensor(
-                da_state_stats.state_diff_mean_standardized.values,
+                state_stat_values(da_state_stats.state_diff_mean_standardized),
                 dtype=torch.float32,
             ),
             persistent=False,
@@ -144,7 +145,7 @@ class BaseGraphEFM(StepPredictor):
         self.register_buffer(
             "diff_std",
             torch.tensor(
-                da_state_stats.state_diff_std_standardized.values,
+                state_stat_values(da_state_stats.state_diff_std_standardized),
                 dtype=torch.float32,
             ),
             persistent=False,

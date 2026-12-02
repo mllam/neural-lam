@@ -23,11 +23,12 @@ from neural_lam.models import (
     DeterministicARForecaster,
     DeterministicForecastingModule,
     GraphLAM,
+    PersistencePredictor,
 )
 from neural_lam.utils import get_integer_time
 from neural_lam.weather_dataset import WeatherDataset
 from tests.conftest import init_datastore_example
-from tests.dummy_datastore import DummyDatastore
+from tests.dummy_datastore import DummyDatastore, PerGridStateDummyDatastore
 
 # Create output directory for test figures
 TEST_OUTPUT_DIR = Path(__file__).parent / "test_outputs" / "plotting"
@@ -707,6 +708,73 @@ def test_plot_examples_gif_integration(model_and_batch, monkeypatch):
         gif = plot_dir / f"{var_name}_example_{example_i}_prediction.gif"
         assert gif.exists(), f"Missing GIF: {gif.name}"
         assert gif.read_bytes()[:3] == b"GIF", f"{gif.name} is not a valid GIF"
+
+
+class _SquarePlotDatastore(PerGridStateDummyDatastore):
+    N_FEATURES = dict(state=4, forcing=2, static=1)
+
+
+@pytest.mark.parametrize("order", ["feature", "grid_feature", "feature_grid"])
+@pytest.mark.parametrize("square", [False, True])
+def test_plot_examples_denormalizes_per_grid_state(
+    order, square, tmp_path, monkeypatch
+):
+    """Saved predictions and targets use the named statistics axes."""
+    datastore = (
+        _SquarePlotDatastore(order, n_grid_points=4)
+        if square
+        else PerGridStateDummyDatastore(order)
+    )
+    config = nlconfig.NeuralLAMConfig(
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME, config_path=datastore.root_path
+            )
+        }
+    )
+    predictor = PersistencePredictor(datastore)
+    forecaster = DeterministicARForecaster(predictor, datastore, config=None)
+    model = DeterministicForecastingModule(forecaster, config, datastore)
+    logger = MagicMock()
+    logger.save_dir = str(tmp_path)
+    monkeypatch.setattr(type(model), "logger", property(lambda self: logger))
+    monkeypatch.setattr(vis, "plot_prediction", lambda **kwargs: plt.figure())
+
+    grid = datastore.num_grid_points
+    features = datastore.get_num_data_vars("state")
+    prediction = (
+        torch.arange(grid * features, dtype=torch.float32).reshape(
+            1, 1, grid, features
+        )
+        / 13
+    )
+    target = prediction + 0.25
+    batch = (
+        prediction,
+        target,
+        torch.empty(1, 1, grid, 0),
+        torch.empty(1, 1, grid, 0),
+        torch.tensor([[1609459200000000000]], dtype=torch.int64),
+    )
+    model.plot_examples(batch, 1, "train", prediction)
+
+    stats = datastore.get_standardization_dataarray("state")
+    mean = stats.state_mean.values
+    std = stats.state_std.values
+    if order == "feature_grid":
+        mean, std = mean.T, std.T
+    expected_prediction = prediction.numpy()[0] * std + mean
+    expected_target = target.numpy()[0] * std + mean
+    np.testing.assert_allclose(
+        torch.load(tmp_path / "example_pred_1.pt", weights_only=True).numpy(),
+        expected_prediction,
+        rtol=1e-5,
+    )
+    np.testing.assert_allclose(
+        torch.load(tmp_path / "example_target_1.pt", weights_only=True).numpy(),
+        expected_target,
+        rtol=1e-5,
+    )
 
 
 # Shared ModelArgs for metrics_watch regression tests (issue #302).

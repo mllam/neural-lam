@@ -9,6 +9,7 @@ import torch
 from .... import utils
 from ....datastore import BaseDatastore
 from ....gnn_layers import get_gnn_class
+from ....utils.state_stats import state_stat_values
 from ..base import StepPredictor
 
 
@@ -87,7 +88,7 @@ class BaseGraphModel(StepPredictor):
         self.register_buffer(
             "diff_mean",
             torch.tensor(
-                da_state_stats.state_diff_mean_standardized.values,
+                state_stat_values(da_state_stats.state_diff_mean_standardized),
                 dtype=torch.float32,
             ),
             persistent=False,
@@ -95,7 +96,7 @@ class BaseGraphModel(StepPredictor):
         self.register_buffer(
             "diff_std",
             torch.tensor(
-                da_state_stats.state_diff_std_standardized.values,
+                state_stat_values(da_state_stats.state_diff_std_standardized),
                 dtype=torch.float32,
             ),
             persistent=False,

@@ -479,6 +479,50 @@ class DummyDatastore(BaseDatastore):
         return CartesianGridShape(x=n_points_1d, y=n_points_1d)
 
 
+class PerGridStateDummyDatastore(DummyDatastore):
+    """Dummy datastore with distinct state statistics at each grid point."""
+
+    def __init__(
+        self, order="grid_feature", n_grid_points=9, zero_std=False
+    ) -> None:
+        super().__init__(n_grid_points=n_grid_points, n_timesteps=10)
+        self.stats_order = order
+        self.zero_std = zero_std
+
+    def get_standardization_dataarray(self, category: str) -> xr.Dataset:
+        """Return state statistics in the requested named dimension order."""
+        stats = super().get_standardization_dataarray(category)
+        if category != "state":
+            return stats
+
+        grid = np.arange(self.num_grid_points)[:, None]
+        feature = np.arange(self.get_num_data_vars("state"))[None, :]
+        values = {
+            "state_mean": 10 + 3 * grid + 0.7 * feature,
+            "state_std": 2 + 0.3 * grid + 0.2 * feature,
+            "state_diff_mean_standardized": 0.4 + 0.07 * grid + 0.03 * feature,
+            "state_diff_std_standardized": 0.8 + 0.11 * grid + 0.05 * feature,
+        }
+        if self.zero_std:
+            values["state_std"][0, 0] = 0
+
+        for name, value in values.items():
+            if self.stats_order == "feature":
+                value = value[0]
+                dims = ("state_feature",)
+            elif self.stats_order == "feature_grid":
+                value = value.T
+                dims = ("state_feature", "grid_index")
+            elif self.stats_order == "grid_feature":
+                dims = ("grid_index", "state_feature")
+            else:
+                raise ValueError(
+                    f"Unknown state statistics order: {self.stats_order}"
+                )
+            stats[name] = xr.DataArray(value, dims=dims)
+        return stats
+
+
 class BoundaryDummyDatastore(DummyDatastore):
     """DummyDatastore without `state` data, like an ERA5 boundary.
 
