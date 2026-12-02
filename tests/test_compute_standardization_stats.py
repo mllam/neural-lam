@@ -177,6 +177,219 @@ class TestFluxStats:
         torch.testing.assert_close(diff_std, torch.zeros(1))
 
 
+class _TailChangeDataset:
+    """One 65-step forecast with changes only in the final two leads."""
+
+    def __init__(self, **_):
+        self.state = torch.tensor([0.0] * 63 + [6.0, 12.0]).view(65, 1, 1)
+
+    def __len__(self):
+        return 1
+
+    def __getitem__(self, idx):
+        forcing = torch.zeros(63, 1, 1)
+        return (
+            self.state[:2],
+            self.state[2:],
+            forcing,
+            torch.zeros(0),
+            torch.zeros(1),
+        )
+
+
+def test_three_hour_difference_stats_include_final_valid_pairs(
+    tmp_path, monkeypatch
+):
+    """Every valid three-hour pair contributes to difference statistics."""
+    monkeypatch.setattr(
+        compute_standardization_stats, "init_datastore", lambda **_: object()
+    )
+    monkeypatch.setattr(
+        compute_standardization_stats, "WeatherDataset", _TailChangeDataset
+    )
+
+    compute_standardization_stats.main(
+        datastore_config_path=tmp_path / "config.yaml",
+        batch_size=1,
+        step_length=timedelta(hours=3),
+        n_workers=0,
+        distributed=False,
+    )
+
+    raw = torch.tensor([0.0] * 63 + [6.0, 12.0])
+    standardized_differences = (raw[3:] - raw[:-3]) / raw.std(unbiased=False)
+    expected = torch.stack(
+        (
+            standardized_differences.mean(),
+            standardized_differences.std(unbiased=False),
+        )
+    )
+    actual = torch.stack(
+        tuple(
+            torch.load(
+                tmp_path / "static" / f"diff_{name}.pt", weights_only=True
+            )
+            for name in ("mean", "std")
+        )
+    ).flatten()
+    torch.testing.assert_close(
+        actual,
+        expected,
+        msg=f"actual mean/std {actual.tolist()}, expected {expected.tolist()}",
+    )
+
+
+def _difference_series(sample_index):
+    """Return two distinguishable features with changes at the final leads."""
+    lead = torch.arange(65, dtype=torch.float32)
+    first = (sample_index + 1) * lead
+    second = (4 - sample_index) * lead
+    first[63] += 6 * (sample_index + 1)
+    first[64] += 12 * (sample_index + 1)
+    second[63] += 2 * (sample_index + 1)
+    second[64] += 5 * (sample_index + 1)
+    return torch.stack((first, second), dim=-1).unsqueeze(1)
+
+
+class _DifferenceSeriesDataset:
+    """Three distinct 65-lead samples with two state features each."""
+
+    def __init__(self, **_):
+        pass
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, idx):
+        state = _difference_series(idx)
+        forcing = torch.full((63, 1, 1), float(10 + idx))
+        return state[:2], state[2:], forcing, torch.zeros(0), torch.zeros(1)
+
+
+def _expected_difference_stats(stride):
+    """Calculate population statistics from every valid raw lead pair."""
+    raw = torch.stack([_difference_series(i) for i in range(3)]).double()
+    state_std = raw.std(dim=(0, 1, 2), unbiased=False)
+    differences = (raw[:, stride:] - raw[:, :-stride]) / state_std
+    return torch.stack(
+        (
+            differences.mean(dim=(0, 1, 2)),
+            differences.std(dim=(0, 1, 2), unbiased=False),
+        )
+    ).float()
+
+
+def _saved_difference_stats(static_path):
+    """Read the mean and standard deviation created by the real job."""
+    return torch.stack(
+        tuple(
+            torch.load(static_path / f"diff_{name}.pt", weights_only=True)
+            for name in ("mean", "std")
+        )
+    )
+
+
+@pytest.mark.parametrize("stride", [1, 2, 3, 5, 8])
+def test_difference_stats_use_every_valid_pair_for_supported_strides(
+    tmp_path, monkeypatch, stride
+):
+    """Keep one-hour/divisible controls and include remainder tails."""
+    monkeypatch.setattr(
+        compute_standardization_stats, "init_datastore", lambda **_: object()
+    )
+    monkeypatch.setattr(
+        compute_standardization_stats,
+        "WeatherDataset",
+        _DifferenceSeriesDataset,
+    )
+    compute_standardization_stats.main(
+        datastore_config_path=tmp_path / "config.yaml",
+        batch_size=2,
+        step_length=timedelta(hours=stride),
+        n_workers=0,
+        distributed=False,
+    )
+    actual = _saved_difference_stats(tmp_path / "static")
+    expected = _expected_difference_stats(stride)
+    torch.testing.assert_close(
+        actual,
+        expected,
+        msg=(
+            f"stride={stride}: actual {actual.tolist()}, "
+            f"expected {expected.tolist()}"
+        ),
+    )
+
+
+def _run_distributed_difference_stats(rank, world_size, config_path, init_path):
+    """Run the same three-sample statistics job on two CPU/Gloo ranks."""
+    compute_standardization_stats.init_datastore = lambda **_: object()
+    compute_standardization_stats.WeatherDataset = _DifferenceSeriesDataset
+    compute_standardization_stats.get_rank = lambda: rank
+    compute_standardization_stats.get_world_size = lambda: world_size
+    compute_standardization_stats.torch.cuda.is_available = lambda: False
+
+    def setup(_rank, _world_size):
+        compute_standardization_stats.dist.init_process_group(
+            "gloo",
+            init_method=init_path.as_uri(),
+            rank=_rank,
+            world_size=_world_size,
+            timeout=timedelta(seconds=60),
+        )
+
+    compute_standardization_stats.setup = setup
+    compute_standardization_stats.main(
+        datastore_config_path=config_path,
+        batch_size=2,
+        step_length=timedelta(hours=3),
+        n_workers=0,
+        distributed=True,
+    )
+
+
+def test_distributed_difference_stats_include_tail_with_padding(
+    tmp_path,
+):
+    """Two ranks must score all three distinct samples exactly once."""
+    world_size = 2
+    mp.spawn(
+        _run_distributed_difference_stats,
+        args=(world_size, tmp_path / "config.yaml", tmp_path / "dist_init"),
+        nprocs=world_size,
+        join=True,
+    )
+
+    static_path = tmp_path / "static"
+    raw = torch.stack([_difference_series(i) for i in range(3)]).double()
+    for name, expected in (
+        ("parameter_mean", raw.mean(dim=(0, 1, 2)).float()),
+        ("parameter_std", raw.std(dim=(0, 1, 2), unbiased=False).float()),
+        (
+            "flux_stats",
+            torch.stack(
+                (
+                    torch.tensor(11.0),
+                    torch.tensor([10.0, 11.0, 12.0]).std(unbiased=False),
+                )
+            ),
+        ),
+    ):
+        actual = torch.load(static_path / f"{name}.pt", weights_only=True)
+        torch.testing.assert_close(actual, expected)
+
+    actual = _saved_difference_stats(static_path)
+    expected = _expected_difference_stats(3)
+    torch.testing.assert_close(
+        actual,
+        expected,
+        msg=(
+            f"distributed actual {actual.tolist()}, "
+            f"expected {expected.tolist()}"
+        ),
+    )
+
+
 # -- Bug 2: positional depadding after distributed gather ------------------
 
 
