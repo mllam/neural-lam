@@ -1,9 +1,16 @@
+# Standard library
+from pathlib import Path
+from shutil import copyfile
+
 # Third-party
+import numpy as np
 import pytest
 import torch
+import xarray as xr
 
 # First-party
 from neural_lam import config as nlconfig
+from neural_lam.datastore.mdp import MDPDatastore
 from neural_lam.models import (
     DeterministicARForecaster,
     DeterministicForecastingModule,
@@ -11,7 +18,11 @@ from neural_lam.models import (
 )
 from neural_lam.weather_dataset import WeatherDataModule, WeatherDataset
 from tests.conftest import init_datastore_example
-from tests.dummy_datastore import BoundaryDummyDatastore, DummyDatastore
+from tests.dummy_datastore import (
+    BoundaryDummyDatastore,
+    DummyDatastore,
+    PerGridStateDummyDatastore,
+)
 
 NUM_PAST_FORCING_STEPS = 1
 NUM_FUTURE_FORCING_STEPS = 1
@@ -25,7 +36,7 @@ class _MockStepPredictor(StepPredictor):
         return torch.zeros_like(prev_state), None
 
 
-def _build_module(datastore, datastore_boundary=None):
+def _build_module(datastore, datastore_boundary=None, use_diff_stats=True):
     config = nlconfig.NeuralLAMConfig(
         datastores={
             "main": nlconfig.DatastoreSelection(
@@ -34,7 +45,9 @@ def _build_module(datastore, datastore_boundary=None):
         }
     )
     predictor = _MockStepPredictor(datastore=datastore, output_std=False)
-    forecaster = DeterministicARForecaster(predictor, datastore, config=config)
+    forecaster = DeterministicARForecaster(
+        predictor, datastore, config=config if use_diff_stats else None
+    )
     return DeterministicForecastingModule(
         forecaster=forecaster,
         config=config,
@@ -185,3 +198,179 @@ def test_boundary_stack_order_matches_module_tiling():
             boundary[..., slots] - model.boundary_mean[feature]
         ) / model.boundary_std[feature]
         assert torch.allclose(norm_boundary[..., slots], expected)
+
+
+class _SquareStateDatastore(PerGridStateDummyDatastore):
+    N_FEATURES = dict(state=4, forcing=2, static=1)
+
+
+@pytest.mark.parametrize("order", ["feature", "grid_feature", "feature_grid"])
+@pytest.mark.parametrize("square", [False, True])
+def test_per_grid_initial_and_target_normalization(order, square):
+    """Named axes determine both state normalizations, even when square."""
+    datastore = (
+        _SquareStateDatastore(order, n_grid_points=4)
+        if square
+        else PerGridStateDummyDatastore(order)
+    )
+    model = _build_module(datastore, use_diff_stats=False)
+    stats = datastore.get_standardization_dataarray("state")
+    mean = stats.state_mean.values
+    std = stats.state_std.values
+    if order == "feature_grid":
+        mean, std = mean.T, std.T
+    grid = datastore.num_grid_points
+    features = datastore.get_num_data_vars("state")
+    init_offset = (
+        np.arange(2 * grid * features, dtype=np.float32).reshape(
+            1, 2, grid, features
+        )
+        / 7
+    )
+    target_offset = (
+        np.arange(grid * features, dtype=np.float32).reshape(
+            1, 1, grid, features
+        )
+        / 11
+        + 0.5
+    )
+    init = torch.from_numpy((mean + std * init_offset).astype("float32"))
+    target = torch.from_numpy((mean + std * target_offset).astype("float32"))
+    batch = (
+        init,
+        target,
+        torch.empty(1, 1, grid, 0),
+        torch.empty(1, 1, grid, 0),
+        torch.zeros(1, 1),
+    )
+    got_init, got_target, *_ = model.on_after_batch_transfer(batch, 0)
+    np.testing.assert_allclose(
+        got_init.numpy(), init_offset, rtol=1e-5, atol=1e-5
+    )
+    np.testing.assert_allclose(
+        got_target.numpy(), target_offset, rtol=1e-5, atol=1e-5
+    )
+    assert "state_mean" not in model.state_dict()
+    assert "state_std" not in model.state_dict()
+
+
+@pytest.mark.parametrize("order", ["feature", "grid_feature", "feature_grid"])
+def test_per_grid_near_zero_state_std(order):
+    """Near-zero state std retains the float32 epsilon floor."""
+    datastore = PerGridStateDummyDatastore(order, zero_std=True)
+    model = _build_module(datastore, use_diff_stats=False)
+    stats = datastore.get_standardization_dataarray("state")
+    mean = stats.state_mean.values
+    std = stats.state_std.values
+    if order == "feature_grid":
+        mean, std = mean.T, std.T
+    raw = torch.from_numpy(
+        np.broadcast_to(mean + 1, (9, 5)).copy().astype("float32")
+    ).reshape(1, 1, 9, 5)
+    batch = (
+        raw,
+        raw,
+        torch.empty(1, 1, 9, 0),
+        torch.empty(1, 1, 9, 0),
+        torch.zeros(1, 1),
+    )
+    got_init, got_target, *_ = model.on_after_batch_transfer(batch, 0)
+    expected = (raw.numpy() - mean) / np.maximum(std, np.finfo(np.float32).eps)
+    np.testing.assert_allclose(got_init.numpy(), expected, rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(
+        got_target.numpy(), expected, rtol=1e-5, atol=1e-5
+    )
+    assert torch.isfinite(got_init).all()
+
+
+@pytest.mark.requires_real_data  # MDPDatastore guard in conftest.
+@pytest.mark.parametrize("order", ["grid_feature", "feature_grid"])
+def test_synthetic_mdp_state_batch_normalization(tmp_path, order):
+    """Local MDP and WeatherDataset batches normalize in either order."""
+    config_path = tmp_path / "synthetic.yaml"
+    copyfile(
+        Path(
+            "tests/datastore_examples/mdp/danra_100m_winds/danra.datastore.yaml"
+        ),
+        config_path,
+    )
+    grid = np.arange(9)[:, None]
+    feature = np.arange(5)[None, :]
+    mean = 10 + 3 * grid + 0.7 * feature
+    std = 2 + 0.3 * grid + 0.2 * feature
+    diff_mean = (0.4 + 0.07 * grid + 0.03 * feature) * std
+    diff_std = (0.8 + 0.11 * grid + 0.05 * feature) * std
+    stats_dims = ("grid_index", "state_feature")
+    if order == "feature_grid":
+        mean, std, diff_mean, diff_std = (
+            mean.T,
+            std.T,
+            diff_mean.T,
+            diff_std.T,
+        )
+        stats_dims = ("state_feature", "grid_index")
+
+    canonical_mean = mean.T if order == "feature_grid" else mean
+    canonical_std = std.T if order == "feature_grid" else std
+    offsets = (
+        0.5 * np.arange(4)[:, None, None]
+        + 0.1 * grid[None, :, :]
+        + 0.01 * feature[None, :, :]
+    )
+    physical = (canonical_mean + canonical_std * offsets).astype("float32")
+    time = np.array(
+        ["2022-04-01", "2022-04-02", "2022-04-03", "2022-04-04"],
+        dtype="datetime64[ns]",
+    )
+    ds = xr.Dataset(
+        data_vars={
+            "state": (("time", "grid_index", "state_feature"), physical),
+            "splits": (
+                ("split_name", "split_part"),
+                np.array(
+                    [
+                        ["2022-04-01", "2022-04-03"],
+                        ["2022-04-02", "2022-04-03"],
+                        ["2022-04-03", "2022-04-04"],
+                    ],
+                    dtype=str,
+                ),
+            ),
+            "state__train__mean": (stats_dims, mean),
+            "state__train__std": (stats_dims, std),
+            "state__train__diff_mean": (stats_dims, diff_mean),
+            "state__train__diff_std": (stats_dims, diff_std),
+        },
+        coords={
+            "time": time,
+            "grid_index": np.arange(9),
+            "state_feature": [f"state_feat_{i}" for i in range(5)],
+            "x": ("grid_index", np.repeat(np.arange(3), 3)),
+            "y": ("grid_index", np.tile(np.arange(3), 3)),
+            "split_name": ["train", "val", "test"],
+            "split_part": ["start", "end"],
+        },
+    )
+    ds.to_zarr(tmp_path / "synthetic.zarr", consolidated=True)
+
+    datastore = MDPDatastore(config_path, n_boundary_points=0)
+    stats = datastore.get_standardization_dataarray("state")
+    assert stats.state_mean.dims == stats_dims
+    assert stats.state_diff_std_standardized.dims == stats_dims
+    model = _build_module(datastore)
+    assert "forecaster.per_var_std" not in model.state_dict()
+    dataset = WeatherDataset(datastore, split="train", ar_steps=1)
+    batch = tuple(item.unsqueeze(0) for item in dataset[0])
+    got_init, got_target, *_ = model.on_after_batch_transfer(batch, 0)
+    np.testing.assert_allclose(
+        got_init.numpy(),
+        (batch[0].numpy() - canonical_mean) / canonical_std,
+        rtol=1e-5,
+        atol=1e-5,
+    )
+    np.testing.assert_allclose(
+        got_target.numpy(),
+        (batch[1].numpy() - canonical_mean) / canonical_std,
+        rtol=1e-5,
+        atol=1e-5,
+    )

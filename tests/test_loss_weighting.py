@@ -2,14 +2,16 @@
 import math
 
 # Third-party
+import numpy as np
 import pytest
 import torch
 
 # First-party
 from neural_lam import config as nlconfig
 from neural_lam.loss_weighting import get_per_var_std
+from neural_lam.metrics import wmse
 from tests.conftest import init_datastore_example
-from tests.dummy_datastore import DummyDatastore
+from tests.dummy_datastore import DummyDatastore, PerGridStateDummyDatastore
 
 
 def _config(datastore, state_feature_weighting):
@@ -83,4 +85,40 @@ def test_per_var_std_uses_the_difference_std():
     assert not torch.allclose(
         per_var_std,
         torch.tensor(da_state_stats.state_std.values, dtype=torch.float32),
+    )
+
+
+@pytest.mark.parametrize("order", ["feature", "grid_feature", "feature_grid"])
+def test_per_grid_difference_std_weights_feature_axis(order):
+    """Nonuniform feature weighting preserves grid-dependent difference std."""
+    datastore = PerGridStateDummyDatastore(order)
+    weights = np.array([1.0, 4.0, 0.25, 9.0, 16.0])
+    config = _config(
+        datastore,
+        nlconfig.ManualStateFeatureWeighting(
+            weights=dict(zip(datastore.get_vars_names("state"), weights))
+        ),
+    )
+    stats = datastore.get_standardization_dataarray("state")
+    diff_std = stats.state_diff_std_standardized.values
+    if order == "feature_grid":
+        diff_std = diff_std.T
+    expected = diff_std / np.sqrt(weights)
+
+    per_var_std = get_per_var_std(config, datastore)
+    np.testing.assert_allclose(per_var_std.numpy(), expected, rtol=1e-6)
+
+    # The fallback standard deviation must broadcast across batch and lead axes.
+    prediction = torch.ones(2, 3, 9, 5)
+    entry_loss = wmse(
+        prediction,
+        torch.zeros_like(prediction),
+        per_var_std,
+        average_grid=False,
+        sum_vars=False,
+    )
+    np.testing.assert_allclose(
+        entry_loss.numpy(),
+        np.broadcast_to(1 / expected**2, entry_loss.shape),
+        rtol=1e-5,
     )

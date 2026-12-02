@@ -1,7 +1,9 @@
 # Standard library
+import shutil
 from pathlib import Path
 
 # Third-party
+import numpy as np
 import pytest
 import torch
 
@@ -9,8 +11,14 @@ import torch
 from neural_lam import config as nlconfig
 from neural_lam.create_graph import create_graph_from_datastore
 from neural_lam.gnn_layers import InteractionNet, PropagationNet
-from neural_lam.models import MODELS, DeterministicARForecaster
+from neural_lam.models import (
+    MODELS,
+    DeterministicARForecaster,
+    GraphEFMMultiScale,
+    GraphLAM,
+)
 from tests.conftest import init_datastore_example
+from tests.dummy_datastore import DummyDatastore, PerGridStateDummyDatastore
 
 
 def _make_edge_index(n_send, n_rec, n_edges):
@@ -124,6 +132,79 @@ def _get_datastore_and_config(graph_name):
         )
 
     return datastore, config
+
+
+@pytest.fixture(scope="module")
+def per_grid_state_graph_dir(tmp_path_factory):
+    """Create a small flat graph shared by per-grid state predictor tests."""
+    graph_dir = tmp_path_factory.mktemp("per_grid_state_graph") / "1level"
+    create_graph_from_datastore(
+        datastore=DummyDatastore(n_grid_points=100),
+        output_root_path=str(graph_dir),
+        n_max_levels=1,
+    )
+    return graph_dir
+
+
+@pytest.mark.parametrize("order", ["feature", "grid_feature", "feature_grid"])
+@pytest.mark.parametrize("predictor_class", [GraphLAM, GraphEFMMultiScale])
+def test_per_grid_state_increment_scaling(
+    order, predictor_class, per_grid_state_graph_dir, monkeypatch
+):
+    """Both graph predictor forwards apply grid-dependent difference stats."""
+    datastore = PerGridStateDummyDatastore(order, n_grid_points=100)
+    shutil.copytree(
+        per_grid_state_graph_dir, datastore.root_path / "graph" / "1level"
+    )
+    if predictor_class is GraphLAM:
+        predictor = GraphLAM(
+            datastore=datastore,
+            graph_name="1level",
+            hidden_dim=4,
+            processor_layers=1,
+        )
+        monkeypatch.setattr(
+            predictor.output_map,
+            "forward",
+            lambda grid_rep: torch.ones(
+                (*grid_rep.shape[:-1], 5), dtype=grid_rep.dtype
+            ),
+        )
+    else:
+        predictor = GraphEFMMultiScale(
+            datastore=datastore,
+            graph_name="1level",
+            hidden_dim=4,
+            latent_dim=4,
+            prior_m2m_layers=1,
+            encoder_m2m_layers=1,
+            decoder_m2m_layers=1,
+        )
+
+    previous = torch.zeros(2, 100, 5)
+    if predictor_class is GraphEFMMultiScale:
+        monkeypatch.setattr(
+            predictor.decoder,
+            "forward",
+            lambda *args: (torch.ones_like(previous), None),
+        )
+    forcing = torch.zeros(2, 100, 6)
+    prediction, pred_std = predictor(previous, previous, forcing)
+
+    grid = np.arange(100)[:, None]
+    feature = np.arange(5)[None, :]
+    expected = 1.2 + 0.18 * grid + 0.08 * feature
+    if order == "feature":
+        expected = np.broadcast_to(expected[0], (100, 5))
+    np.testing.assert_allclose(
+        prediction.detach().numpy(),
+        np.broadcast_to(expected, prediction.shape),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+    assert "diff_mean" not in predictor.state_dict()
+    assert "diff_std" not in predictor.state_dict()
+    assert pred_std is None
 
 
 #
