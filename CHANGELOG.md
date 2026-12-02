@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix named per-grid state statistics ordering in batch normalization,
-  difference scaling, feature weighting, and plotting.
+  difference scaling, feature weighting, and plotting. [\#925](https://github.com/mllam/neural-lam/pull/925) @kalashmishra21
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
