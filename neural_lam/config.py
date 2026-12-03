@@ -296,6 +296,14 @@ class ModelConfig:
         GNN layer type for upward mesh message passing.
     mesh_down_gnn_type : str, default "InteractionNet"
         GNN layer type for downward mesh message passing.
+    latent_dim : int or None
+        Graph-EFM latent size; defaults to hidden_dim.
+    prior_layers, encoder_layers, decoder_layers : int
+        Graph-EFM mesh depths; defaults to 2, 2 and 4 respectively.
+    learn_prior : bool, default True
+        Learn the Graph-EFM prior; defaults to True.
+    prior_dist : str, default "isotropic"
+        Graph-EFM prior covariance, isotropic (default) or diagonal.
     """
 
     model: str = "graph_lam"
@@ -309,6 +317,12 @@ class ModelConfig:
     m2g_gnn_type: str = "InteractionNet"
     mesh_up_gnn_type: str = "InteractionNet"
     mesh_down_gnn_type: str = "InteractionNet"
+    latent_dim: int | None = None
+    prior_layers: int = 2
+    encoder_layers: int = 2
+    decoder_layers: int = 4
+    learn_prior: bool = True
+    prior_dist: str = "isotropic"
 
 
 @dataclasses.dataclass
@@ -369,6 +383,14 @@ class TrainRunConfig:
     early_stopping_mode : str, default "min"
         One of "min" or "max". In "min" mode, training will stop when the
         quantity monitored has stopped decreasing.
+    kl_beta : float, default 1.0
+        Graph-EFM KL weight; defaults to 1.0.
+    crps_weight : float, default 0.0
+        Graph-EFM fair CRPS weight; defaults to 0.0.
+    crps_members : int, default 2
+        Independent prior trajectories for fair CRPS; defaults to 2.
+    eval_ensemble_size : int, default 5
+        Graph-EFM evaluation ensemble size; defaults to 5.
     """
 
     epochs: int = 200
@@ -398,6 +420,10 @@ class TrainRunConfig:
     early_stopping_min_delta: float = 0.0
     early_stopping_monitor: str = "val_mean_loss"
     early_stopping_mode: str = "min"
+    kl_beta: float = 1.0
+    crps_weight: float = 0.0
+    crps_members: int = 2
+    eval_ensemble_size: int = 5
 
     def validate(self) -> None:
         """Validate early stopping configuration parameters."""
