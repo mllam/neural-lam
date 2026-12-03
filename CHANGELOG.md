@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Preserve valid `WeatherDataset` samples when cropping analysis interior data
-  to analysis boundary coverage (refs #927).
+  to analysis boundary coverage [\#928](https://github.com/mllam/neural-lam/pull/928) @kalashmishra21
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
