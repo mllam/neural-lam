@@ -232,6 +232,38 @@ class WeatherDataset(torch.utils.data.Dataset):
                 num_future_steps=self.num_future_boundary_steps,
                 requested_max_lead=self._max_state_lead_used(),
             )
+            if (
+                not self.datastore.is_forecast
+                and not datastore_boundary.is_forecast
+            ):
+                # The boundary bounds apply to target times, not to the
+                # initial states or the interior forcing around those targets.
+                # Find complete samples before cropping their shared time axis.
+                _, first_targets, last_targets = self._sample_window_times()
+                if len(first_targets):
+                    times = self.da_state.time.values
+                    valid_starts = np.flatnonzero(
+                        (first_targets >= times[crop_slice.start])
+                        & (last_targets <= times[crop_slice.stop - 1])
+                    )
+                    if not len(valid_starts):
+                        raise ValueError(
+                            "Boundary forcing covers no complete "
+                            "WeatherDataset sample; cannot align."
+                        )
+                    state_window = (
+                        max(self.INIT_STEPS, self.num_past_forcing_steps)
+                        + self.ar_steps
+                    )
+                    future_forcing = (
+                        self.num_future_forcing_steps
+                        if self.da_forcing is not None
+                        else 0
+                    )
+                    crop_slice = slice(
+                        int(valid_starts[0]),
+                        int(valid_starts[-1]) + state_window + future_forcing,
+                    )
             self.da_state = apply_time_crop(self.da_state, crop_dim, crop_slice)
             # Interior forcing shares the state's time axis and `__len__`
             # counts samples on both by position, so crop them together.
