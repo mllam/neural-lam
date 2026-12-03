@@ -7,7 +7,12 @@ import os
 import random
 import shutil
 import time
-from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser, Namespace
+from argparse import (
+    ArgumentDefaultsHelpFormatter,
+    ArgumentParser,
+    BooleanOptionalAction,
+    Namespace,
+)
 from pathlib import Path
 from typing import Any, cast
 
@@ -381,6 +386,44 @@ def build_parser() -> ArgumentParser:
             "memory when --ar_steps_train > 1, at the cost of extra compute."
         ),
     )
+    train_group.add_argument(
+        "--early_stopping",
+        action=BooleanOptionalAction,
+        default=False,
+        help="Enable early stopping based on validation metrics.",
+    )
+    train_group.add_argument(
+        "--early_stopping_patience",
+        type=int,
+        default=10,
+        help=(
+            "Number of validation checks with no improvement after which "
+            "training will be stopped. Note: counts validation checks "
+            "(governed by --val_interval), not training epochs."
+        ),
+    )
+    train_group.add_argument(
+        "--early_stopping_min_delta",
+        type=float,
+        default=0.0,
+        help="Minimum change in monitored metric to qualify as improvement.",
+    )
+    train_group.add_argument(
+        "--early_stopping_monitor",
+        type=str,
+        default="val_mean_loss",
+        help="Validation metric to monitor for early stopping.",
+    )
+    train_group.add_argument(
+        "--early_stopping_mode",
+        type=str,
+        default="min",
+        choices=["min", "max"],
+        help=(
+            "Direction of improvement for early stopping metric "
+            "('min' or 'max')."
+        ),
+    )
 
     # Evaluation options
     eval_group = parser.add_argument_group("Evaluation Options")
@@ -568,6 +611,8 @@ def fit(
             f"{train_config.val_interval}. Adjust --val_interval."
         )
 
+    train_config.validate()
+
     for phase, max_steps in [
         ("train", train_config.ar_steps_train),
         ("val", train_config.ar_steps_eval),
@@ -754,6 +799,17 @@ def fit(
         save_on_train_epoch_end=True,
         enable_version_counter=False,
     )
+    callbacks: list[pl.callbacks.Callback] = [val_checkpoint, latest_checkpoint]
+    if train_config.early_stopping and not train_config.eval:
+        callbacks.append(
+            pl.callbacks.EarlyStopping(
+                monitor=train_config.early_stopping_monitor,
+                patience=train_config.early_stopping_patience,
+                min_delta=train_config.early_stopping_min_delta,
+                mode=train_config.early_stopping_mode,
+                verbose=True,
+            )
+        )
     trainer = pl.Trainer(
         max_epochs=train_config.epochs,
         deterministic=True,
@@ -764,7 +820,7 @@ def fit(
         devices=devices,
         logger=training_logger,
         log_every_n_steps=1,
-        callbacks=[val_checkpoint, latest_checkpoint],
+        callbacks=callbacks,
         check_val_every_n_epoch=train_config.val_interval,
         precision=cast("Any", compute_config.precision),
         num_sanity_val_steps=train_config.num_sanity_val_steps,
@@ -837,13 +893,20 @@ def run(
 
     def _from_args(cls: Any) -> Any:
         """Instantiate a configuration dataclass from matching CLI arguments."""
-        return cls(
-            **{
+        arg_values = vars(args) if hasattr(args, "__dict__") else None
+        if arg_values is not None:
+            kwargs = {
+                f.name: arg_values[f.name]
+                for f in dataclasses.fields(cls)
+                if f.name in arg_values
+            }
+        else:
+            kwargs = {
                 f.name: getattr(args, f.name)
                 for f in dataclasses.fields(cls)
                 if hasattr(args, f.name)
             }
-        )
+        return cls(**kwargs)
 
     model_config = _from_args(ModelConfig)
     train_config = _from_args(TrainRunConfig)
