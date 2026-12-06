@@ -131,8 +131,10 @@ def run_simple_training(
     if var_leads_metrics_watch is None:
         var_leads_metrics_watch = {}
 
-    trainer = build_trainer(sanity_check=sanity_check,
-                            gradient_clip_val=gradient_clip_val,)
+    trainer = build_trainer(
+        sanity_check=sanity_check,
+        gradient_clip_val=gradient_clip_val,
+    )
 
     graph_name = "1level"
 
