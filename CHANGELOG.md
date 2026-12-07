@@ -41,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix physical-unit evaluation metrics for per-grid state statistics by
-  applying each grid point's scale before spatial averaging. @Nitir4
+  applying each grid point's scale before spatial averaging
+  [\#931](https://github.com/mllam/neural-lam/pull/931) @Nitir4
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
