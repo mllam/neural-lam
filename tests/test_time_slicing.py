@@ -991,3 +991,138 @@ def test_get_time_step_rejects_irregular_spacing():
     times = np.datetime64("2020-01-01") + np.array([0, 6, 15], dtype="m8[h]")
     with pytest.raises(ValueError, match="Inconsistent time steps"):
         get_time_step(times)
+
+
+@pytest.mark.parametrize(
+    "n_state,boundary_start,n_boundary,ar_steps,past_forcing,"
+    "future_forcing,past_boundary,future_boundary",
+    [
+        (10, 0, 10, 1, 1, 0, 1, 0),  # Matching coverage
+        (3, 0, 3, 1, 1, 0, 1, 0),  # Exactly one sample
+        (12, 4, 7, 2, 1, 1, 1, 0),  # Crop the first samples
+        (12, 0, 8, 3, 3, 2, 0, 0),  # Keep forcing after the last target
+        (12, 0, 9, 2, 0, 1, 0, 1),  # Future boundary window crops the end
+    ],
+)
+def test_analysis_boundary_crop_preserves_valid_samples(
+    n_state,
+    boundary_start,
+    n_boundary,
+    ar_steps,
+    past_forcing,
+    future_forcing,
+    past_boundary,
+    future_boundary,
+):
+    """Keep exactly the samples whose full boundary windows are available."""
+    start_time = np.datetime64("2020-01-01T00")
+    state_times = start_time + np.arange(n_state) * np.timedelta64(1, "h")
+    boundary_times = start_time + (
+        boundary_start + np.arange(n_boundary)
+    ) * np.timedelta64(1, "h")
+    state_values = np.arange(n_state, dtype=float)
+    forcing_values = 100 + state_values
+    boundary_values = 1000 + boundary_start + np.arange(n_boundary, dtype=float)
+
+    # Enumerate sample windows independently of WeatherDataset's crop.
+    state_window = max(2, past_forcing) + ar_steps
+    target_offset = max(2, past_forcing)
+    valid_starts = []
+    for sample_start in range(n_state - state_window - future_forcing + 1):
+        target_indices = range(
+            sample_start + target_offset,
+            sample_start + target_offset + ar_steps,
+        )
+        centers = [
+            np.searchsorted(boundary_times, state_times[i], side="right") - 1
+            for i in target_indices
+        ]
+        # The final boundary timestamp is the end of available coverage.
+        if all(
+            state_times[target_idx] <= boundary_times[-1]
+            and center >= past_boundary
+            and center + future_boundary < n_boundary
+            for target_idx, center in zip(target_indices, centers)
+        ):
+            valid_starts.append(sample_start)
+
+    interior = SinglePointDummyDatastore(
+        time_values=state_times,
+        state_data=state_values,
+        forcing_data=forcing_values,
+    )
+    boundary = BoundaryOnlyDummyDatastore(
+        time_values=boundary_times,
+        forcing_data=boundary_values,
+    )
+    dataset = WeatherDataset(
+        datastore=interior,
+        datastore_boundary=boundary,
+        ar_steps=ar_steps,
+        num_past_forcing_steps=past_forcing,
+        num_future_forcing_steps=future_forcing,
+        num_past_boundary_steps=past_boundary,
+        num_future_boundary_steps=future_boundary,
+    )
+
+    assert len(dataset) == len(valid_starts)
+    for sample_idx in (0, len(dataset) - 1):
+        sample_start = valid_starts[sample_idx]
+        init, targets, forcing, boundary_window, target_times = (
+            tensor.numpy() for tensor in dataset[sample_idx]
+        )
+        init_indices = sample_start + max(0, past_forcing - 2) + np.arange(2)
+        target_indices = sample_start + target_offset + np.arange(ar_steps)
+        np.testing.assert_array_equal(init[:, 0, 0], state_values[init_indices])
+        np.testing.assert_array_equal(
+            targets[:, 0, 0], state_values[target_indices]
+        )
+        np.testing.assert_array_equal(
+            target_times.astype("datetime64[ns]"), state_times[target_indices]
+        )
+        for step, target_idx in enumerate(target_indices):
+            forcing_indices = np.arange(
+                target_idx - past_forcing,
+                target_idx + future_forcing + 1,
+            )
+            np.testing.assert_array_equal(
+                forcing[step, 0], forcing_values[forcing_indices]
+            )
+            center = (
+                np.searchsorted(
+                    boundary_times, state_times[target_idx], side="right"
+                )
+                - 1
+            )
+            boundary_indices = np.arange(
+                center - past_boundary, center + future_boundary + 1
+            )
+            np.testing.assert_array_equal(
+                boundary_window[step, 0], boundary_values[boundary_indices]
+            )
+
+
+def test_analysis_boundary_crop_rejects_no_complete_sample():
+    """A boundary covering fewer targets than one rollout is insufficient."""
+    start_time = np.datetime64("2020-01-01T00")
+    state_times = start_time + np.arange(10) * np.timedelta64(1, "h")
+    boundary_times = start_time + (5 + np.arange(2)) * np.timedelta64(1, "h")
+    interior = SinglePointDummyDatastore(
+        time_values=state_times,
+        state_data=np.arange(10, dtype=float),
+        forcing_data=np.arange(10, dtype=float),
+    )
+    boundary = BoundaryOnlyDummyDatastore(
+        time_values=boundary_times,
+        forcing_data=np.arange(2, dtype=float),
+    )
+    with pytest.raises(ValueError, match="too few|cannot align"):
+        WeatherDataset(
+            datastore=interior,
+            datastore_boundary=boundary,
+            ar_steps=3,
+            num_past_forcing_steps=1,
+            num_future_forcing_steps=0,
+            num_past_boundary_steps=1,
+            num_future_boundary_steps=0,
+        )
