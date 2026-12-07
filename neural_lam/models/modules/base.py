@@ -19,7 +19,7 @@ from PIL import Image
 from neural_lam.utils import get_integer_time
 
 # Local
-from ... import vis
+from ... import metrics, vis
 from ...config import NeuralLAMConfig
 from ...datastore.base import BaseDatastore
 from ...weather_dataset import WeatherDataset
@@ -57,6 +57,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
     per_var_std: torch.Tensor | None
     state_mean: torch.Tensor
     state_std: torch.Tensor
+    physical_state_std: torch.Tensor
     forcing_mean: torch.Tensor | None
     forcing_std: torch.Tensor | None
     forcing_mean_tiled: torch.Tensor | None
@@ -218,7 +219,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         eps = torch.finfo(torch.float32).eps
         da_state_stats = datastore.get_standardization_dataarray(
             category="state"
-        )
+        ).transpose("grid_index", ..., missing_dims="ignore")
         self.register_buffer(
             "state_mean",
             torch.tensor(da_state_stats.state_mean.values, dtype=torch.float32),
@@ -227,6 +228,11 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         self.register_buffer(
             "state_std",
             self._safe_std(da_state_stats.state_std.values, eps, "state"),
+            persistent=False,
+        )
+        self.register_buffer(
+            "physical_state_std",
+            torch.tensor(da_state_stats.state_std.values, dtype=torch.float32),
             persistent=False,
         )
 
@@ -724,17 +730,8 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         target = batch[1]
         time = batch[4]
 
-        da_state_stats = self.datastore.get_standardization_dataarray("state")
-        state_std = torch.tensor(
-            da_state_stats.state_std.values,
-            dtype=torch.float32,
-            device=prediction.device,
-        )
-        state_mean = torch.tensor(
-            da_state_stats.state_mean.values,
-            dtype=torch.float32,
-            device=prediction.device,
-        )
+        state_std = self.physical_state_std.to(prediction.device)
+        state_mean = self.state_mean.to(prediction.device)
 
         prediction_rescaled = prediction * state_std + state_mean
         target_rescaled = target * state_std + state_mean
@@ -939,6 +936,36 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         return log_dict
 
+    def _reduce_evaluation_metric(
+        self, entries: torch.Tensor, *, squared: bool = False
+    ) -> torch.Tensor:
+        """Average metric entries over the interior grid points.
+
+        Apply per-grid scales before reducing. Per-feature scales can be
+        applied after the epoch reduction, including the square root for MSE.
+
+        Parameters
+        ----------
+        entries : torch.Tensor
+            Metric entries in standardized units with shape
+            ``(B, pred_steps, num_grid_nodes, num_state_vars)``.
+        squared : bool, default False
+            Whether the metric entries are squared errors.
+
+        Returns
+        -------
+        torch.Tensor
+            Shape ``(B, pred_steps, num_state_vars)``. Uses physical units
+            for per-grid statistics and standardized units for per-feature
+            statistics.
+        """
+        scale = self.physical_state_std
+        if scale.ndim == 2:
+            entries = entries * (scale.square() if squared else scale)
+        return metrics.mask_and_reduce_metric(
+            entries, self.interior_mask_bool, average_grid=True, sum_vars=False
+        )
+
     def aggregate_and_plot_metrics(
         self, metrics_dict: dict[str, list[torch.Tensor]], prefix: str
     ) -> None:
@@ -948,7 +975,8 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         Parameters
         ----------
         metrics_dict : dict
-            Dictionary of metrics lists.
+            Dictionary of lists of spatially averaged metrics, as returned
+            by ``_reduce_evaluation_metric``.
         prefix : str
             Prefix for the log names.
         """
@@ -965,19 +993,14 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                     metric_tensor_averaged = torch.sqrt(metric_tensor_averaged)
                     metric_name = metric_name.replace("mse", "rmse")
 
-                da_state_stats = self.datastore.get_standardization_dataarray(
-                    "state"
-                )
-                state_std = torch.tensor(
-                    da_state_stats.state_std.values,
-                    dtype=torch.float32,
-                    device=metric_tensor_averaged.device,
-                )
-                metric_rescaled = metric_tensor_averaged * state_std
+                if self.physical_state_std.ndim == 1:
+                    metric_tensor_averaged = (
+                        metric_tensor_averaged * self.physical_state_std
+                    )
 
                 log_dict.update(
                     self.create_metric_log_dict(
-                        metric_rescaled, prefix, metric_name
+                        metric_tensor_averaged, prefix, metric_name
                     )
                 )
 
