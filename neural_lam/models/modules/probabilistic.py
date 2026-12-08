@@ -146,9 +146,9 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
         Validation and testing share one sampled ensemble. Every metric is
         computed on interior nodes per lead time and variable. Fair CRPS
         requires at least two members; single-member evaluation reports
-        only mean error. Epoch aggregation takes the square root of mean
-        squared error after sample averaging and rescales both metrics
-        to the variables' physical units.
+        only mean error. Per-grid scales are applied before spatial
+        averaging. Epoch aggregation takes the square root of mean squared
+        error after sample averaging and applies any per-feature scales.
 
         The forecaster's training objective is logged separately by
         _log_objective, since its sampling procedure may differ.
@@ -176,18 +176,21 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
         entry_mses = metrics.mse(
             ensemble_mean,
             target_states,
-            mask=self.interior_mask_bool,
+            average_grid=False,
             sum_vars=False,
-        )  # (B, pred_steps, num_state_vars)
+        )
 
-        values = {"ens_mse": entry_mses}
+        values = {
+            "ens_mse": self._reduce_evaluation_metric(entry_mses, squared=True)
+        }
         if self.eval_ensemble_size > 1:
-            values["crps_ens"] = metrics.crps_ens_fair(
+            entry_crps = metrics.crps_ens_fair(
                 ensemble,
                 target_states,
-                mask=self.interior_mask_bool,
+                average_grid=False,
                 sum_vars=False,
             )
+            values["crps_ens"] = self._reduce_evaluation_metric(entry_crps)
         return values
 
     def _log_objective(

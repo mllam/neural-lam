@@ -230,10 +230,12 @@ class DeterministicForecastingModule(BaseForecastingModule):
         entry_mses = metrics.mse(
             prediction,
             target_states,
-            mask=self.interior_mask_bool,
+            average_grid=False,
             sum_vars=False,
         )
-        self.val_metrics["mse"].append(entry_mses)
+        self.val_metrics["mse"].append(
+            self._reduce_evaluation_metric(entry_mses, squared=True)
+        )
 
     # pylint: disable-next=unused-argument
     def test_step(
@@ -256,10 +258,9 @@ class DeterministicForecastingModule(BaseForecastingModule):
         )
 
         if pred_std is not None:
-            mean_pred_std = torch.mean(
-                pred_std[..., self.interior_mask_bool, :], dim=-2
+            self.test_metrics["output_std"].append(
+                self._reduce_evaluation_metric(pred_std.expand_as(prediction))
             )
-            self.test_metrics["output_std"].append(mean_pred_std)
 
         mean_loss = torch.mean(time_step_loss)
         batch_size = batch[0].shape[0]
@@ -271,10 +272,14 @@ class DeterministicForecastingModule(BaseForecastingModule):
             batch_metric_vals = metrics.get_metric(metric_name)(
                 prediction,
                 target_states,
-                mask=self.interior_mask_bool,
+                average_grid=False,
                 sum_vars=False,
             )
-            self.test_metrics[metric_name].append(batch_metric_vals)
+            self.test_metrics[metric_name].append(
+                self._reduce_evaluation_metric(
+                    batch_metric_vals, squared=metric_name == "mse"
+                )
+            )
 
         spatial_loss = self.forecaster.compute_loss_from_forecast(
             prediction, target_states, pred_std, average_grid=False
