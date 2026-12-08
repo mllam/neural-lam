@@ -298,6 +298,14 @@ class ModelConfig:
         GNN layer type for upward mesh message passing.
     mesh_down_gnn_type : str, default "InteractionNet"
         GNN layer type for downward mesh message passing.
+    latent_dim : int or None
+        Graph-EFM latent size; defaults to hidden_dim.
+    prior_layers, encoder_layers, decoder_layers : int
+        Graph-EFM mesh depths; defaults to 2, 2 and 4 respectively.
+    learn_prior : bool, default True
+        Learn the Graph-EFM prior; defaults to True.
+    prior_dist : str, default "isotropic"
+        Graph-EFM prior covariance, isotropic (default) or diagonal.
     """
 
     model: str = "graph_lam"
@@ -312,6 +320,12 @@ class ModelConfig:
     m2g_gnn_type: str = "InteractionNet"
     mesh_up_gnn_type: str = "InteractionNet"
     mesh_down_gnn_type: str = "InteractionNet"
+    latent_dim: int | None = None
+    prior_layers: int = 2
+    encoder_layers: int = 2
+    decoder_layers: int = 4
+    learn_prior: bool = True
+    prior_dist: str = "isotropic"
 
 
 @dataclasses.dataclass
@@ -355,6 +369,18 @@ class TrainRunConfig:
         Number of example predictions to plot during testing.
     create_gif : bool, default False
         Whether to create animation GIFs during evaluation.
+    gradient_checkpointing : bool, default False
+        Whether to recompute the activations of each autoregressive training
+        step in the backward pass instead of storing them. Lowers peak memory
+        when ``ar_steps_train > 1``, at the cost of extra compute.
+    kl_beta : float, default 1.0
+        Graph-EFM KL weight; defaults to 1.0.
+    crps_weight : float, default 0.0
+        Graph-EFM fair CRPS weight; defaults to 0.0.
+    crps_members : int, default 2
+        Independent prior trajectories for fair CRPS; defaults to 2.
+    eval_ensemble_size : int, default 5
+        Graph-EFM evaluation ensemble size; defaults to 5.
     """
 
     epochs: int = 200
@@ -378,6 +404,11 @@ class TrainRunConfig:
     eval: str | None = None
     n_example_pred: int = 1
     create_gif: bool = False
+    gradient_checkpointing: bool = False
+    kl_beta: float = 1.0
+    crps_weight: float = 0.0
+    crps_members: int = 2
+    eval_ensemble_size: int = 5
 
 
 @dataclasses.dataclass
