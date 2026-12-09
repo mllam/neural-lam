@@ -217,10 +217,15 @@ class BaseGraphEFM(StepPredictor):
                 prior_layers=prior_layers,
             )
         else:
+            if prior_dist not in ("isotropic", "diagonal"):
+                raise ValueError(
+                    f"Unknown encoder output distribution: {prior_dist}"
+                )
+            # A fixed prior is standard normal for either distribution setting.
             self.prior_model = ConstantLatentEncoder(
                 latent_dim=self.latent_dim,
                 num_mesh_nodes=self.latent_spatial_dim,
-                output_dist=prior_dist,
+                output_dist="isotropic",
             )
 
     def check_graph_type(self, graph_name: str) -> None:
