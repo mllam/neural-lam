@@ -979,15 +979,27 @@ class WeatherDataset(torch.utils.data.Dataset):
         target_times : torch.Tensor
             Times of the target steps, shape ``(pred_steps,)``.
 
+        Raises
+        ------
+        TypeError
+            If ``idx`` is not an integer.
+        IndexError
+            If ``idx`` is out of range for the dataset.
         """
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            raise TypeError(
+                f"WeatherDataset indices must be integers, got "
+                f"{type(idx).__name__}."
+            )
+
         n_samples = len(self)
-        if idx < 0:
-            idx += n_samples
-        if not 0 <= idx < n_samples:
+        resolved_idx = idx + n_samples if idx < 0 else idx
+        if not 0 <= resolved_idx < n_samples:
             raise IndexError(
                 f"index {idx} out of range for WeatherDataset of length "
                 f"{n_samples}"
             )
+        idx = resolved_idx
 
         (
             da_init_states,

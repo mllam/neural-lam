@@ -321,15 +321,31 @@ def test_dataset_out_of_range_raises_index_error():
     )
     n = len(dataset)
 
-    with pytest.raises(IndexError):
+    with pytest.raises(
+        IndexError, match=f"index {n} out of range for WeatherDataset"
+    ):
         _ = dataset[n]
-    with pytest.raises(IndexError):
+    with pytest.raises(
+        IndexError, match=f"index {-n - 1} out of range for WeatherDataset"
+    ):
         _ = dataset[-n - 1]
 
     # Negative indexing within bounds resolves to the same sample as the
     # corresponding positive index.
     dataset[-1]
     dataset[n - 1]
+
+
+@pytest.mark.parametrize("invalid_key", ["0", 1.5, True, False, [0], None])
+def test_weather_dataset_non_integer_index_raises_type_error(invalid_key):
+    """Test that non-integer indices raise TypeError."""
+    datastore = DummyDatastore(n_grid_points=4, n_timesteps=10)
+    dataset = WeatherDataset(datastore=datastore)
+    with pytest.raises(
+        TypeError,
+        match="WeatherDataset indices must be integers",
+    ):
+        _ = dataset[invalid_key]
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
