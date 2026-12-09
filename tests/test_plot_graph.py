@@ -132,9 +132,6 @@ def test_mesh_node_without_m2m_edges(num_mesh_nodes: int) -> None:
     assert mesh_marker_z.shape == (num_mesh_nodes,)
     # The unconnected node sits at the base mesh height, i.e. degree 0.
     assert mesh_marker_z[-1] == pytest.approx(MESH_HEIGHT)
-
-    # Its marker size is floored so it is actually drawn, rather than
-    # collapsing to size 0 (invisible) as degree 0 / 2 would.
     mesh_marker_size = np.asarray(fig.data[-1].marker.size)
     assert mesh_marker_size.shape == (num_mesh_nodes,)
     assert mesh_marker_size[-1] == pytest.approx(0.5)

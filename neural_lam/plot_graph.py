@@ -143,18 +143,11 @@ def plot_graph(
         mesh_node_size = 2.5
     else:
         mesh_pos = mesh_static_features.numpy()
-
-        # Pass the mesh node count explicitly: degree() otherwise returns
-        # max(index) + 1 entries, which drops mesh nodes that have no m2m
-        # edge and makes the concatenate below fail.
         mesh_degrees = pyg.utils.degree(
             m2m_edge_index[1], num_nodes=mesh_pos.shape[0]
         ).numpy()
         z_mesh = MESH_HEIGHT + 0.01 * mesh_degrees
-        # Floor the marker size: a node with no m2m edges has degree 0, which
-        # would make its marker size 0 and leave it invisible in the plot.
         mesh_node_size = np.maximum(mesh_degrees / 2, 0.5)
-
         mesh_pos = np.concatenate(
             (mesh_pos, np.expand_dims(z_mesh, axis=1)), axis=1
         )
