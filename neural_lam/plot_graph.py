@@ -143,11 +143,11 @@ def plot_graph(
         mesh_node_size = 2.5
     else:
         mesh_pos = mesh_static_features.numpy()
-
-        mesh_degrees = pyg.utils.degree(m2m_edge_index[1]).numpy()
+        mesh_degrees = pyg.utils.degree(
+            m2m_edge_index[1], num_nodes=mesh_pos.shape[0]
+        ).numpy()
         z_mesh = MESH_HEIGHT + 0.01 * mesh_degrees
-        mesh_node_size = mesh_degrees / 2
-
+        mesh_node_size = np.maximum(mesh_degrees / 2, 0.5)
         mesh_pos = np.concatenate(
             (mesh_pos, np.expand_dims(z_mesh, axis=1)), axis=1
         )
