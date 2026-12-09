@@ -10,6 +10,7 @@ from .config import (
     UniformFeatureWeighting,
 )
 from .datastore.base import BaseDatastore
+from .utils.state_stats import state_stat_values
 
 
 def get_manual_state_feature_weights(
@@ -144,11 +145,12 @@ def get_per_var_std(
     Returns
     -------
     torch.Tensor
-        Shape ``(num_state_vars,)``. Per-variable standard deviation.
+        Shape ``(num_state_vars,)`` or ``(num_grid_nodes, num_state_vars)``.
+        Per-variable standard deviation.
     """
     da_state_stats = datastore.get_standardization_dataarray(category="state")
     diff_std = torch.tensor(
-        da_state_stats.state_diff_std_standardized.values,
+        state_stat_values(da_state_stats.state_diff_std_standardized),
         dtype=torch.float32,
     )
     feature_weights = torch.tensor(

@@ -17,6 +17,7 @@ from PIL import Image
 
 # First-party
 from neural_lam.utils import get_integer_time
+from neural_lam.utils.state_stats import state_stat_values
 
 # Local
 from ... import vis
@@ -221,12 +222,17 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         )
         self.register_buffer(
             "state_mean",
-            torch.tensor(da_state_stats.state_mean.values, dtype=torch.float32),
+            torch.tensor(
+                state_stat_values(da_state_stats.state_mean),
+                dtype=torch.float32,
+            ),
             persistent=False,
         )
         self.register_buffer(
             "state_std",
-            self._safe_std(da_state_stats.state_std.values, eps, "state"),
+            self._safe_std(
+                state_stat_values(da_state_stats.state_std), eps, "state"
+            ),
             persistent=False,
         )
 
@@ -726,12 +732,12 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         da_state_stats = self.datastore.get_standardization_dataarray("state")
         state_std = torch.tensor(
-            da_state_stats.state_std.values,
+            state_stat_values(da_state_stats.state_std),
             dtype=torch.float32,
             device=prediction.device,
         )
         state_mean = torch.tensor(
-            da_state_stats.state_mean.values,
+            state_stat_values(da_state_stats.state_mean),
             dtype=torch.float32,
             device=prediction.device,
         )
