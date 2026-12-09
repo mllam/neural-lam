@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix the scale of the fixed diagonal GraphEFM prior to match the documented
-  standard normal distribution. [Issue #933](https://github.com/mllam/neural-lam/issues/933) @kalashmishra21
+  standard normal distribution [\#934](https://github.com/mllam/neural-lam/pull/934) @kalashmishra21
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
