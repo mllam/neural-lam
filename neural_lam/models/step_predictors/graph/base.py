@@ -328,10 +328,12 @@ class BaseGraphModel(StepPredictor):
             pred_delta_mean, pred_std_raw = net_output.chunk(
                 2, dim=-1
             )  # both (B, num_grid_nodes, num_state_vars)
-            # NOTE: The predicted std. is not scaled in any way here
+            # NOTE: The predicted std. is not scaled in any way here. The
+            # floor keeps it strictly positive, so NLL and CRPS never divide
+            # by zero, even when the raw output saturates softplus.
             # linter for some reason does not think softplus is callable
-            # pylint: disable-next=not-callable
             pred_std = (
+                # pylint: disable-next=not-callable
                 torch.nn.functional.softplus(pred_std_raw) + MIN_PRED_STD
             )
         else:
