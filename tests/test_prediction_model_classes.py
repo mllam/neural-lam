@@ -23,6 +23,7 @@ from neural_lam.models import (
     StepPredictor,
     unroll_forecast,
 )
+from neural_lam.models.step_predictors.graph.base import MIN_PRED_STD
 from tests.conftest import init_datastore_example
 from tests.dummy_datastore import DummyDatastore
 
