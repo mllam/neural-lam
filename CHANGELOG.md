@@ -64,7 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix `fractional_plot_bundle` docstring describing `fraction` as a denominator of the figure width, when it is a multiplier applied to both the width and the height [\#774](https://github.com/mllam/neural-lam/pull/774) @nikhil3495
 
-- Keep predicted standard deviations above zero in graph models [\#935](https://github.com/mllam/neural-lam/pull/935) @raaj-2222
+- Keep predicted standard deviations positive in graph models to prevent division by zero in `wmse` and `wmae` and a `ValueError` in `nll` [\#935](https://github.com/mllam/neural-lam/pull/935) @raaj-2222
 
 ### Maintenance
 

@@ -642,7 +642,7 @@ def test_graph_model_pred_std() -> None:
 
     prediction, pred_std = model(state, state, forcing)
     assert pred_std is not None
-    assert (pred_std > 0).all().item()
+    assert torch.allclose(pred_std, torch.full_like(pred_std, MIN_PRED_STD))
 
     target = prediction + 1.0
     for metric in (metrics.wmse, metrics.wmae, metrics.nll):
