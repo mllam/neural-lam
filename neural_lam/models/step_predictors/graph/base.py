@@ -11,6 +11,7 @@ from ....datastore import BaseDatastore
 from ....gnn_layers import get_gnn_class
 from ..base import StepPredictor
 
+MIN_PRED_STD = 1e-4
 
 class BaseGraphModel(StepPredictor):
     """
@@ -330,7 +331,9 @@ class BaseGraphModel(StepPredictor):
             # NOTE: The predicted std. is not scaled in any way here
             # linter for some reason does not think softplus is callable
             # pylint: disable-next=not-callable
-            pred_std = torch.nn.functional.softplus(pred_std_raw) + 1e-4
+            pred_std = (
+                torch.nn.functional.softplus(pred_std_raw) + MIN_PRED_STD
+            )
         else:
             pred_delta_mean = net_output
             pred_std = None
