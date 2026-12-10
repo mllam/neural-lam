@@ -10,6 +10,8 @@ import torch
 
 # First-party
 from neural_lam import config as nlconfig
+from neural_lam import metrics
+from neural_lam.create_graph_with_wmg import create_graph_from_datastore
 from neural_lam.datastore.base import BaseDatastore
 from neural_lam.models import (
     BaseDeterministicForecaster,
@@ -17,9 +19,11 @@ from neural_lam.models import (
     BaseProbabilisticForecaster,
     DeterministicARForecaster,
     DeterministicForecastingModule,
+    GraphLAM,
     StepPredictor,
     unroll_forecast,
 )
+from neural_lam.models.step_predictors.graph.base import MIN_PRED_STD
 from tests.conftest import init_datastore_example
 from tests.dummy_datastore import DummyDatastore
 
@@ -604,3 +608,43 @@ def test_step_predictor_invalid_clamping_limits(lower, upper):
 
     with pytest.raises(ValueError, match="must be smaller than upper"):
         predictor.prepare_clamping_params(datastore)
+
+
+@torch.no_grad()
+def test_graph_model_pred_std() -> None:
+    """Very negative uncertainty outputs should still give finite scores."""
+    datastore = DummyDatastore(n_grid_points=400)
+    create_graph_from_datastore(
+        datastore=datastore,
+        output_root_path=str(datastore.root_path / "graph" / "1level"),
+        archetype="keisler",
+    )
+    model = GraphLAM(
+        datastore=datastore,
+        graph_name="1level",
+        hidden_dim=4,
+        hidden_layers=1,
+        processor_layers=1,
+        num_past_forcing_steps=0,
+        num_future_forcing_steps=0,
+        output_std=True,
+    )
+
+    num_state_vars = datastore.get_num_data_vars("state")
+    num_forcing_vars = datastore.get_num_data_vars("forcing")
+    state = torch.zeros(1, model.num_grid_nodes, num_state_vars)
+    forcing = torch.zeros(1, model.num_grid_nodes, num_forcing_vars)
+
+    # The second half of the output layer predicts uncertainty.
+    output_layer = model.output_map[-1]
+    output_layer.weight[num_state_vars:].zero_()
+    output_layer.bias[num_state_vars:].fill_(-110.0)
+
+    prediction, pred_std = model(state, state, forcing)
+    assert pred_std is not None
+    assert torch.allclose(pred_std, torch.full_like(pred_std, MIN_PRED_STD))
+
+    target = prediction + 1.0
+    for metric in (metrics.wmse, metrics.wmae, metrics.nll):
+        score = metric(prediction, target, pred_std)
+        assert torch.isfinite(score).all().item(), metric.__name__
