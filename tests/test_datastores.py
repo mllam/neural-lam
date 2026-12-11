@@ -5,6 +5,7 @@
 - `step_length` (property): Length of the time step in hours.
 - `rectilinear_grid_shape` (property): Shape of the rectilinear grid.
 - `get_xy` (method): Return the x, y coordinates of the dataset.
+- `get_lon_lat` (method): Return stacked longitude/latitude pairs.
 - `coords_projection` (property): Projection object for the coordinates.
 - `get_vars_units` (method): Get the units of the variables in the given
       category.
@@ -389,37 +390,46 @@ def test_get_xy(datastore_name):
         assert xy_unstacked.shape[1] == ny
         assert xy_unstacked.shape[2] == 2
 
-        @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
-        def test_get_lat_lon(datastore_name):
-            """Check that the `datastore.get_lat_lon` helper returns valid
-            shapes and values."""
-            datastore = init_datastore_example(datastore_name)
 
-            if not datastore.is_on_rectilinear_grid:
-                pytest.skip(
-                    "Datastore does not implement `BaseCartesianDatastore`"
-                )
+@pytest.mark.parametrize("datastore_name", DATASTORES.keys())
+def test_get_lon_lat(datastore_name):
+    """Check that `get_lon_lat` returns (longitude, latitude) pairs."""
+    datastore = init_datastore_example(datastore_name)
 
-            nx, ny = (
-                datastore.rectilinear_grid_shape.x,
-                datastore.rectilinear_grid_shape.y,
-            )
+    if not datastore.is_on_rectilinear_grid:
+        pytest.skip("Datastore does not implement `BaseCartesianDatastore`")
 
-            lonlat = datastore.get_lat_lon(category="state")
-            lonlat_grid = lonlat.reshape(nx, ny, 2)
+    nx, ny = (
+        datastore.rectilinear_grid_shape.x,
+        datastore.rectilinear_grid_shape.y,
+    )
 
-            assert lonlat.shape == (nx * ny, 2)
-            assert lonlat_grid.shape == (nx, ny, 2)
-            assert np.isfinite(lonlat).all()
-            assert np.isfinite(lonlat_grid).all()
+    lonlat = datastore.get_lon_lat(category="state")
+    lonlat_grid = lonlat.reshape(nx, ny, 2)
 
-            lon = lonlat[:, 0]
-            lat = lonlat[:, 1]
+    assert lonlat.shape == (nx * ny, 2)
+    assert lonlat_grid.shape == (nx, ny, 2)
+    assert np.isfinite(lonlat).all()
+    assert np.isfinite(lonlat_grid).all()
 
-            assert np.all((lat >= -90.0) & (lat <= 90.0))
-            lon_in_180 = (lon >= -180.0) & (lon <= 180.0)
-            lon_in_360 = (lon >= 0.0) & (lon <= 360.0)
-            assert np.all(lon_in_180 | lon_in_360)
+    lon = lonlat[:, 0]
+    lat = lonlat[:, 1]
+
+    assert np.all((lat >= -90.0) & (lat <= 90.0))
+    lon_in_180 = (lon >= -180.0) & (lon <= 180.0)
+    lon_in_360 = (lon >= 0.0) & (lon <= 360.0)
+    assert np.all(lon_in_180 | lon_in_360)
+
+
+def test_get_lat_lon_deprecated_alias():
+    """The old name still works, but warns and returns the same pairs."""
+    datastore = init_datastore_example("dummydata")
+    expected = datastore.get_lon_lat("state")
+
+    with pytest.warns(DeprecationWarning, match="get_lon_lat"):
+        legacy = datastore.get_lat_lon("state")
+
+    np.testing.assert_array_equal(legacy, expected)
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
