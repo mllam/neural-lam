@@ -406,9 +406,9 @@ def test_plot_spatial_error_crop_to_interior_changes_extent() -> None:
     )
     datastore.__dict__.pop("boundary_mask", None)
 
-    lats_lons = datastore.get_lat_lon("state")
-    lons = lats_lons[:, 0].reshape(grid_shape)
-    lats = lats_lons[:, 1].reshape(grid_shape)
+    lons_lats = datastore.get_lon_lat("state")
+    lons = lons_lats[:, 0].reshape(grid_shape)
+    lats = lons_lats[:, 1].reshape(grid_shape)
     interior = boundary_mask == 0
 
     expected_min_lon = float(lons[interior].min())

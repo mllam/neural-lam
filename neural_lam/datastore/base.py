@@ -5,6 +5,7 @@ import abc
 import collections
 import dataclasses
 import functools
+import warnings
 from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
@@ -366,7 +367,7 @@ class BaseDatastore(abc.ABC):
         return [float(v) for v in extent]
 
     @functools.lru_cache
-    def get_lat_lon(self, category: str) -> np.ndarray:
+    def get_lon_lat(self, category: str) -> np.ndarray:
         """
         Return stacked longitude/latitude pairs for the requested category.
         """
@@ -381,6 +382,15 @@ class BaseDatastore(abc.ABC):
             xy[:, 1],
         )[:, :2]
         return lon_lat
+
+    def get_lat_lon(self, category: str) -> np.ndarray:
+        """Deprecated alias for :meth:`get_lon_lat`."""
+        warnings.warn(
+            "get_lat_lon is deprecated; use get_lon_lat instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.get_lon_lat(category)
 
     @property
     def num_grid_points(self) -> int:
