@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Rename `BaseDatastore.get_lat_lon` to `get_lon_lat` to match its returned
+  `(longitude, latitude)` order; keep `get_lat_lon` as a deprecated alias
+  [\#937](https://github.com/mllam/neural-lam/pull/937) @tygvi
+
 - Rename the `InteractionNet` and `PropagationNet` parameter `input_dim` to
   `feature_dim` to reflect that it defines both input and output representation
   widths [\#864](https://github.com/mllam/neural-lam/pull/864) @Karvy-Singh
