@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add Graph-EFM ensemble forecasting with variational training and CRPS
+  [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
+
 - Add deterministic and probabilistic forecaster/module interfaces with
   shared autoregressive unrolling and forecaster-owned training objectives.
   [\#700](https://github.com/mllam/neural-lam/pull/700) @Sir-Sloth-The-Lazy
@@ -27,13 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Rename the `InteractionNet` and `PropagationNet` parameter `input_dim` to
+  `feature_dim` to reflect that it defines both input and output representation
+  widths [\#864](https://github.com/mllam/neural-lam/pull/864) @Karvy-Singh
+
 - Replace the single `datastore` config key with a named `datastores` mapping; a datastore's role now follows from the categories it provides, and existing configs must move their datastore under a named entry in `datastores:`. `BaseRegularGridDatastore` is removed and its members moved onto `BaseDatastore`, gated on the new `is_on_rectilinear_grid` property. Datastores on a rectilinear grid (complete 2D `x`/`y` grid, spacing need not be uniform) must set `is_on_rectilinear_grid = True` and implement `grid_shape_state`; the gated members raise `NotImplementedError` otherwise [\#635](https://github.com/mllam/neural-lam/pull/635) @sadamov
+
+- Rename datastore property `grid_shape_state` to `rectilinear_grid_shape` [\#826](https://github.com/mllam/neural-lam/pull/826) @raaj-2222
 
 ### Fixed
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
 - Raise a `ValueError` for `--val_interval` below 1 in `train_model.fit`; `0` previously crashed with a `ZeroDivisionError` inside Lightning after the model was built, and negative values were silently accepted [\#847](https://github.com/mllam/neural-lam/pull/847) @nikhil3495
+
+- Fix CLI usage in the datastores guide: the `mllam_data_prep` commands passed the datastore config with a nonexistent `--config` flag instead of as a positional argument, and the `compute_standardization_stats` command passed it positionally instead of with `--datastore_config_path` [\#893](https://github.com/mllam/neural-lam/pull/893) @Ritwik389
 
 - Fix shifted test spatial loss map titles and `spatial_loss_maps/loss_t{n}.pdf` filenames when `val_steps_to_log` contains steps outside the evaluation rollout [\#752](https://github.com/mllam/neural-lam/pull/752) @vikramsingh920
 
