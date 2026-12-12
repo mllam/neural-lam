@@ -935,3 +935,272 @@ def test_loading_graph_efm_uses_current_run_settings(
             torch.testing.assert_close(value, source_weights[name])
     else:
         assert trainers[0].global_step > 1
+
+
+# Configurations from #929 in which no active layer consumes the mesh-to-mesh
+# embeddings, so the embedders must not be built.
+INACTIVE_M2M_CASES = [
+    pytest.param(
+        "hierarchical",
+        {
+            "learn_prior": False,
+            "prior_intra_level_layers": 2,
+            "encoder_intra_level_layers": 0,
+            "decoder_intra_level_layers": 0,
+        },
+        id="hierarchical-constant-prior",
+    ),
+    pytest.param(
+        "1level",
+        {
+            "learn_prior": True,
+            "prior_m2m_layers": 0,
+            "encoder_m2m_layers": 0,
+            "decoder_m2m_layers": 0,
+        },
+        id="flat-learned-prior",
+    ),
+    pytest.param(
+        "1level",
+        {
+            "learn_prior": False,
+            "prior_m2m_layers": 2,
+            "encoder_m2m_layers": 0,
+            "decoder_m2m_layers": 0,
+        },
+        id="flat-constant-prior",
+    ),
+]
+
+
+def _build_inactive_m2m_predictor(datastore, graph_name, layer_kwargs):
+    """
+    Construct a small Graph-EFM predictor with the given layer settings.
+
+    Parameters
+    ----------
+    datastore : BaseDatastore
+        Datastore to build the predictor on.
+    graph_name : str
+        Graph directory name selecting the flat vs hierarchical variant.
+    layer_kwargs : dict
+        ``learn_prior`` and per-component layer counts.
+
+    Returns
+    -------
+    BaseGraphEFM
+        The constructed predictor.
+    """
+    predictor_class = (
+        GraphEFM if graph_name == "hierarchical" else GraphEFMMultiScale
+    )
+    return predictor_class(
+        datastore=datastore,
+        graph_name=graph_name,
+        hidden_dim=4,
+        hidden_layers=1,
+        latent_dim=4,
+        num_past_forcing_steps=NUM_PAST_FORCING_STEPS,
+        num_future_forcing_steps=NUM_FUTURE_FORCING_STEPS,
+        **layer_kwargs,
+    )
+
+
+def _add_pre_fix_m2m_embedders(predictor):
+    """
+    Give ``predictor`` the m2m embedders it had before #929, in place.
+
+    The embedders are registered at the position the old constructor put
+    them, so parameter order (which indexes the optimizer state) matches a
+    pre-fix checkpoint.
+
+    Parameters
+    ----------
+    predictor : BaseGraphEFM
+        Predictor built with no active m2m layer.
+    """
+    # First-party
+    from neural_lam import utils
+
+    if isinstance(predictor, GraphEFM):
+        name, after = "m2m_embedders", "mesh_down_embedders"
+        embedder = torch.nn.ModuleList(
+            [
+                utils.make_mlp(
+                    [m2m_feat.shape[1]] + predictor.mlp_blueprint_end
+                )
+                for m2m_feat in predictor.m2m_features
+            ]
+        )
+    else:
+        name, after = "m2m_embedder", "mesh_embedder"
+        embedder = utils.make_mlp(
+            [predictor.m2m_features.shape[1]] + predictor.mlp_blueprint_end
+        )
+    modules = {}
+    for module_name, module in predictor._modules.items():
+        modules[module_name] = module
+        if module_name == after:
+            modules[name] = embedder
+    predictor._modules = modules
+
+
+@pytest.mark.parametrize("graph_name,layer_kwargs", INACTIVE_M2M_CASES)
+def test_inactive_m2m_layers_leave_no_unused_parameters(
+    graph_name, layer_kwargs
+):
+    """Every predictor parameter gets a gradient when no active layer uses
+    the m2m embeddings, so DDP needs no unused-parameter search (#929)."""
+    datastore, config = _datastore_and_config(graph_name)
+    predictor = _build_inactive_m2m_predictor(
+        datastore, graph_name, layer_kwargs
+    )
+    assert not predictor.embedd_m2m
+    forecaster = GraphEFMForecaster(
+        predictor, datastore, config=config, kl_beta=1.0
+    )
+    init_states, forcing_features, target_states = _example_batch(
+        datastore, predictor
+    )
+    interior_mask_bool = forecaster.interior_mask[0, :, 0].to(torch.bool)
+
+    batch_loss, _ = forecaster.compute_training_loss(
+        init_states,
+        forcing_features,
+        target_states,
+        interior_mask_bool=interior_mask_bool,
+    )
+    batch_loss.backward()
+
+    unused = [
+        name for name, p in predictor.named_parameters() if p.grad is None
+    ]
+    assert unused == []
+
+
+@pytest.mark.parametrize(
+    "graph_name,learn_prior,expected",
+    [
+        ("hierarchical", True, True),
+        ("hierarchical", False, False),
+        ("1level", True, True),
+        ("1level", False, False),
+    ],
+)
+def test_m2m_embedders_built_only_for_learned_prior_layers(
+    graph_name, learn_prior, expected
+):
+    """Prior m2m layers need the embedders only when the prior is learned."""
+    datastore, _ = _datastore_and_config(graph_name)
+    prefix = "intra_level" if graph_name == "hierarchical" else "m2m"
+    predictor = _build_inactive_m2m_predictor(
+        datastore,
+        graph_name,
+        {
+            "learn_prior": learn_prior,
+            f"prior_{prefix}_layers": 1,
+            f"encoder_{prefix}_layers": 0,
+            f"decoder_{prefix}_layers": 0,
+        },
+    )
+    assert predictor.embedd_m2m == expected
+    has_embedder = any(
+        name.startswith("m2m_embedder")
+        for name, _ in predictor.named_parameters()
+    )
+    assert has_embedder == expected
+
+
+@pytest.mark.requires_training
+@pytest.mark.parametrize("restore_opt", [False, True])
+@pytest.mark.parametrize("graph_name,layer_kwargs", INACTIVE_M2M_CASES)
+def test_resume_from_pre_fix_checkpoint(
+    graph_name, layer_kwargs, restore_opt, tmp_path
+):
+    """A checkpoint holding the unused m2m embedders saved before #929
+    still loads strictly and resumes training, migrating the optimizer
+    state when it is restored."""
+    # Third-party
+    import pytorch_lightning as pl
+    from torch.utils.data import DataLoader, TensorDataset
+
+    datastore, config = _datastore_and_config(graph_name)
+    args = Namespace(
+        model="graph_efm" if graph_name == "hierarchical" else "graph_efm_ms",
+        graph=graph_name,
+        loss="wmse",
+        restore_opt=restore_opt,
+        crps_weight=0.0,
+        eval_ensemble_size=2,
+    )
+
+    def build_module(pre_fix):
+        torch.manual_seed(0)
+        predictor = _build_inactive_m2m_predictor(
+            datastore, graph_name, layer_kwargs
+        )
+        if pre_fix:
+            _add_pre_fix_m2m_embedders(predictor)
+        forecaster, module_class, module_kwargs = build_forecaster(
+            args, config, datastore, predictor
+        )
+        module = module_class(
+            forecaster, config, datastore, args=args, **module_kwargs
+        )
+        return module, predictor
+
+    def trainer(max_steps):
+        return pl.Trainer(
+            accelerator="cpu",
+            devices=1,
+            max_steps=max_steps,
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+            num_sanity_val_steps=0,
+        )
+
+    legacy_model, legacy_predictor = build_module(pre_fix=True)
+    initial, forcing, target = _example_batch(datastore, legacy_predictor, 2, 2)
+    dataset = TensorDataset(
+        initial,
+        target,
+        forcing,
+        torch.empty(2, 2, legacy_predictor.num_grid_nodes, 0),
+        torch.zeros(2, 2),
+    )
+    loader = DataLoader(dataset, batch_size=2)
+    legacy_trainer = trainer(max_steps=1)
+    legacy_trainer.fit(legacy_model, train_dataloaders=loader)
+    checkpoint = tmp_path / "pre_fix.ckpt"
+    legacy_trainer.save_checkpoint(checkpoint)
+    saved = torch.load(checkpoint, weights_only=False)
+    assert any(".m2m_embedder" in key for key in saved["state_dict"])
+
+    model, _ = build_module(pre_fix=False)
+    # The migrated optimizer state must line up with the current
+    # parameters: compare Adam moments by parameter name.
+    if restore_opt:
+        migrated = torch.load(checkpoint, weights_only=False)
+        model.on_load_checkpoint(migrated)
+        legacy_opt = legacy_trainer.optimizers[0]
+        legacy_moments = {
+            name: legacy_opt.state[param]["exp_avg"]
+            for name, param in legacy_model.named_parameters()
+            if param in legacy_opt.state
+        }
+        migrated_state = migrated["optimizer_states"][0]["state"]
+        names = [name for name, _ in model.named_parameters()]
+        assert len(migrated_state) == len(names)
+        for index, name in enumerate(names):
+            torch.testing.assert_close(
+                migrated_state[index]["exp_avg"], legacy_moments[name]
+            )
+
+    resumed_trainer = trainer(max_steps=2)
+    resumed_trainer.fit(
+        model, train_dataloaders=loader, ckpt_path=str(checkpoint)
+    )
+    assert resumed_trainer.global_step == 2
+    assert not any(".m2m_embedder" in name for name in model.state_dict())
