@@ -728,10 +728,13 @@ class GraphEFM(BaseGraphEFM):
                 for _ in range(num_levels - 1)
             ]
         )
-        # If not using any intra-level layers, no need to embed m2m
+        # If not using any intra-level layers, no need to embed m2m. The
+        # prior's layers only count when the prior is learned: the constant
+        # prior has no GNNs. Unused embedders would get no gradient and
+        # break DDP without find_unused_parameters.
         self.embedd_m2m = (
             max(
-                prior_intra_level_layers,
+                prior_intra_level_layers if learn_prior else 0,
                 encoder_intra_level_layers,
                 decoder_intra_level_layers,
             )
@@ -1017,8 +1020,23 @@ class GraphEFMMultiScale(BaseGraphEFM):
         self.mesh_embedder = utils.make_mlp(
             [mesh_static_dim] + self.mlp_blueprint_end
         )
-        m2m_dim = self.m2m_features.shape[1]
-        self.m2m_embedder = utils.make_mlp([m2m_dim] + self.mlp_blueprint_end)
+        # If not using any m2m layers, no need to embed m2m. The prior's
+        # layers only count when the prior is learned: the constant prior
+        # has no GNNs. Unused embedders would get no gradient and break DDP
+        # without find_unused_parameters.
+        self.embedd_m2m = (
+            max(
+                prior_m2m_layers if learn_prior else 0,
+                encoder_m2m_layers,
+                decoder_m2m_layers,
+            )
+            > 0
+        )
+        if self.embedd_m2m:
+            m2m_dim = self.m2m_features.shape[1]
+            self.m2m_embedder = utils.make_mlp(
+                [m2m_dim] + self.mlp_blueprint_end
+            )
 
         # Encoder (variational posterior) + Decoder
         self.encoder = GraphLatentEncoder(
@@ -1134,14 +1152,17 @@ class GraphEFMMultiScale(BaseGraphEFM):
         Returns
         -------
         dict
-            Entries ``mesh``: ``(B, num_mesh_nodes, hidden_dim)`` and
-            ``m2m``: ``(B, num_edges_m2m, hidden_dim)``.
+            Entries ``mesh``: ``(B, num_mesh_nodes, hidden_dim)`` and, when
+            any active m2m layer consumes it, ``m2m``:
+            ``(B, num_edges_m2m, hidden_dim)``.
         """
-        return {
+        mesh_emb = {
             "mesh": self.expand_to_batch(
                 self.mesh_embedder(self.mesh_static_features), batch_size
             ),  # (B, num_mesh_nodes, hidden_dim)
-            "m2m": self.expand_to_batch(
-                self.m2m_embedder(self.m2m_features), batch_size
-            ),  # (B, num_edges_m2m, hidden_dim)
         }
+        if self.embedd_m2m:
+            mesh_emb["m2m"] = self.expand_to_batch(
+                self.m2m_embedder(self.m2m_features), batch_size
+            )  # (B, num_edges_m2m, hidden_dim)
+        return mesh_emb

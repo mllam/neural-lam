@@ -1074,6 +1074,89 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                 loaded_state_dict[new_key] = loaded_state_dict[old_key]
                 del loaded_state_dict[old_key]
 
+        # 3. Graph-EFM checkpoints saved before the mesh-to-mesh embedders
+        # became conditional hold embedder weights that the model no longer
+        # builds, since no active layer would use them.
+        model_keys = set(self.state_dict().keys())
+        removed_names = {
+            key
+            for key in loaded_state_dict
+            if key.startswith(
+                (
+                    "forecaster.predictor.m2m_embedder.",
+                    "forecaster.predictor.m2m_embedders.",
+                )
+            )
+            and key not in model_keys
+        }
+        if removed_names:
+            # Parameter order of the saved model, which indexes the saved
+            # optimizer state. Taken before the removed keys are deleted.
+            param_names = {name for name, _ in self.named_parameters()}
+            saved_param_names = [
+                key
+                for key in loaded_state_dict
+                if key in param_names or key in removed_names
+            ]
+            for key in removed_names:
+                del loaded_state_dict[key]
+            if self.restore_opt:
+                for optimizer_state in checkpoint["optimizer_states"]:
+                    self._drop_params_from_optimizer_state(
+                        optimizer_state, saved_param_names, removed_names
+                    )
+
         if not self.restore_opt:
             opt = self.configure_optimizers()
             checkpoint["optimizer_states"] = [opt.state_dict()]
+
+    @staticmethod
+    def _drop_params_from_optimizer_state(
+        optimizer_state: dict[str, Any],
+        saved_param_names: list[str],
+        removed_names: set[str],
+    ) -> None:
+        """
+        Remove parameters from a saved optimizer state, in place.
+
+        The saved state indexes parameters by their position in the saved
+        model. Entries of removed parameters are dropped and the remaining
+        ones renumbered, so the state matches the current model.
+
+        Parameters
+        ----------
+        optimizer_state : dict
+            Saved ``torch.optim.Optimizer.state_dict()`` with a single
+            parameter group, as built by ``configure_optimizers``.
+        saved_param_names : list of str
+            Names of the saved model's parameters, in parameter order.
+        removed_names : set of str
+            Names of the parameters to drop.
+
+        Raises
+        ------
+        RuntimeError
+            If the optimizer state does not match ``saved_param_names``.
+        """
+        param_groups = optimizer_state["param_groups"]
+        if len(param_groups) != 1 or len(param_groups[0]["params"]) != len(
+            saved_param_names
+        ):
+            raise RuntimeError(
+                "Cannot restore the optimizer state of this checkpoint, "
+                "which holds parameters the model no longer has. Resume "
+                "without --restore_opt to start from a fresh optimizer."
+            )
+        kept_ids = [
+            param_id
+            for param_id, name in zip(
+                param_groups[0]["params"], saved_param_names
+            )
+            if name not in removed_names
+        ]
+        optimizer_state["state"] = {
+            new_id: optimizer_state["state"][old_id]
+            for new_id, old_id in enumerate(kept_ids)
+            if old_id in optimizer_state["state"]
+        }
+        param_groups[0]["params"] = list(range(len(kept_ids)))
