@@ -340,6 +340,12 @@ def load_graph(
             # num_grid_nodes to num_grid_nodes + num_mesh_nodes - 1.
             # We determine total number of nodes at the bottom level
             # to find num_grid_nodes using raw, un-rebased edges.
+            # Grid nodes cannot be counted from the edges directly, since
+            # top-indexed grid nodes may have no g2m/m2g edges (#699).
+            # This assumes the bottom-level m2m edges use the same combined
+            # grid+mesh index space as g2m/m2g, so that the last bottom-level
+            # mesh node appears in at least one of these edge sets. Only the
+            # bottom level is counted, as g2m/m2g connect only to it.
             edges_to_check = [
                 g2m_edge_index,
                 m2g_edge_index,
