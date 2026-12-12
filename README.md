@@ -29,7 +29,7 @@ Models, graphs, and data are kept independent so each component can be swapped w
   <img src="https://raw.githubusercontent.com/mllam/neural-lam/main/figures/neural_lam_setup.png" width="600"/>
 </p>
 
-The three implemented architectures are Graph-LAM (flat), Hi-LAM (hierarchical), and Hi-LAM-Parallel.
+Implemented architectures include Graph-LAM (flat), Hi-LAM (hierarchical), Hi-LAM-Parallel, and Graph-EFM (hierarchical and flat multiscale).
 Global forecasting is available on a [separate branch](https://github.com/mllam/neural-lam/tree/prob_model_global) ([planned to be merged](https://github.com/mllam/neural-lam/issues/63)).
 
 # Installing Neural-LAM
@@ -111,7 +111,7 @@ nn.Module
     └── HiGraphLatentDecoder
 ```
 The `--model` values listed in the [training guide](https://mllam.github.io/neural-lam/user-guide/training.html) select the step predictor.
-`GraphEFM` and `GraphEFMMultiScale` are implemented but not yet selectable this way.
+`graph_efm` and `graph_efm_ms` select the Graph-EFM predictors.
 
 The building blocks these are assembled from are also `torch.nn.Module` subclasses:
 ```
@@ -147,7 +147,8 @@ Canonical dimension names used in tensor shape annotations throughout the codeba
 - `num_windowed_forcing_vars` - forcing variables stacked over the past/future forcing window
 - `num_windowed_boundary_vars` - boundary forcing variables stacked over the past/future boundary window
 - `num_variables` - generic variable dimension used in metric functions
-- `hidden_dim` - internal hidden representation size in GNN layers and MLPs
+- `feature_dim` - node and edge representation width at the input and output of a GNN layer
+- `hidden_dim` - width of internal hidden layers in GNNs and MLPs
 - `latent_dim` - dimensionality of the Graph-EFM latent variable
 - `input_dim` - input feature dimensionality to a layer before transformation
 - `num_mesh_static_vars` - number of static features per mesh node
