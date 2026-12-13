@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add configurable early stopping support to model training via `pl.callbacks.EarlyStopping` with `--early_stopping`, `--early_stopping_patience`, `--early_stopping_min_delta`, `--early_stopping_monitor`, and `--early_stopping_mode` exposed across `TrainRunConfig`, the CLI, and `neural_lam.api.train`.
+
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 

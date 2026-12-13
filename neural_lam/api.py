@@ -55,6 +55,11 @@ def train(
     n_example_pred: int = 1,
     create_gif: bool = False,
     gradient_checkpointing: bool = False,
+    early_stopping: bool = False,
+    early_stopping_patience: int = 10,
+    early_stopping_min_delta: float = 0.0,
+    early_stopping_monitor: str = "val_mean_loss",
+    early_stopping_mode: str = "min",
     logger: str = "wandb",
     logger_project: str = "neural_lam",
     logger_run_name: str | None = None,
@@ -142,6 +147,19 @@ def train(
         Whether to recompute the activations of each autoregressive training
         step in the backward pass instead of storing them. Lowers peak memory
         when ``ar_steps_train > 1``, at the cost of extra compute.
+    early_stopping : bool, default False
+        Whether to enable early stopping based on validation metrics.
+    early_stopping_patience : int, default 10
+        Number of validation checks with no improvement after which training
+        will be stopped. Note that this counts validation checks
+        (governed by ``val_interval``), not training epochs.
+    early_stopping_min_delta : float, default 0.0
+        Minimum change in the monitored quantity to qualify as an improvement.
+    early_stopping_monitor : str, default "val_mean_loss"
+        Quantity to be monitored for early stopping.
+    early_stopping_mode : str, default "min"
+        One of "min" or "max". In "min" mode, training will stop when the
+        quantity monitored has stopped decreasing.
     logger : str, default "wandb"
         Experiment tracking logger ("wandb" or "mlflow").
     logger_project : str, default "neural_lam"
@@ -231,6 +249,11 @@ def train(
         n_example_pred=n_example_pred,
         create_gif=create_gif,
         gradient_checkpointing=gradient_checkpointing,
+        early_stopping=early_stopping,
+        early_stopping_patience=early_stopping_patience,
+        early_stopping_min_delta=early_stopping_min_delta,
+        early_stopping_monitor=early_stopping_monitor,
+        early_stopping_mode=early_stopping_mode,
     )
     data_config = DataConfig(
         num_past_forcing_steps=num_past_forcing_steps,

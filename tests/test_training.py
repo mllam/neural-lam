@@ -16,6 +16,7 @@ from neural_lam.models import (
     DeterministicForecastingModule,
     GraphLAM,
     ProbabilisticForecastingModule,
+    StepPredictor,
 )
 from neural_lam.weather_dataset import WeatherDataModule
 from tests.conftest import (
@@ -419,3 +420,656 @@ def test_test_step_excludes_boundary_from_spatial_loss(tmp_path):
     assert torch.isfinite(mean_spatial_loss[:, ~boundary]).all(), (
         "interior nodes must keep finite loss values"
     )
+
+
+def test_early_stopping_config_validation():
+    """Verify TrainRunConfig validation rules for early stopping."""
+    # Defaults should not raise
+    cfg = nlconfig.TrainRunConfig()
+    assert not cfg.early_stopping
+    assert cfg.early_stopping_patience == 10
+    assert cfg.early_stopping_min_delta == 0.0
+    assert cfg.early_stopping_monitor == "val_mean_loss"
+    assert cfg.early_stopping_mode == "min"
+
+    # Enabled with valid parameters
+    nlconfig.TrainRunConfig(
+        early_stopping=True,
+        early_stopping_patience=5,
+        early_stopping_min_delta=0.01,
+        early_stopping_monitor="val_mean_loss",
+        early_stopping_mode="max",
+    )
+
+    # Empty monitor
+    with pytest.raises(
+        ValueError, match="early_stopping_monitor must be a non-empty string."
+    ):
+        nlconfig.TrainRunConfig(early_stopping=True, early_stopping_monitor="")
+
+    with pytest.raises(
+        ValueError, match="early_stopping_monitor must be a non-empty string."
+    ):
+        nlconfig.TrainRunConfig(
+            early_stopping=True, early_stopping_monitor="   "
+        )
+
+    # Invalid patience
+    with pytest.raises(
+        ValueError, match="early_stopping_patience must be at least 1"
+    ):
+        nlconfig.TrainRunConfig(early_stopping=True, early_stopping_patience=0)
+
+    with pytest.raises(
+        ValueError, match="early_stopping_patience must be at least 1"
+    ):
+        nlconfig.TrainRunConfig(early_stopping=True, early_stopping_patience=-1)
+
+    # Invalid min_delta (negative finite, nan, inf, -inf)
+    for invalid_delta in (
+        -0.1,
+        -1.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ):
+        with pytest.raises(
+            ValueError,
+            match="early_stopping_min_delta must be a finite non-negative",
+        ):
+            nlconfig.TrainRunConfig(
+                early_stopping=True, early_stopping_min_delta=invalid_delta
+            )
+
+    # Valid min_delta (zero and positive finite values)
+    cfg_zero = nlconfig.TrainRunConfig(
+        early_stopping=True, early_stopping_min_delta=0.0
+    )
+    assert cfg_zero.early_stopping_min_delta == 0.0
+
+    cfg_pos = nlconfig.TrainRunConfig(
+        early_stopping=True, early_stopping_min_delta=0.05
+    )
+    assert cfg_pos.early_stopping_min_delta == 0.05
+
+    # Early stopping disabled preserves values without validation
+    cfg_disabled = nlconfig.TrainRunConfig(
+        early_stopping=False, early_stopping_min_delta=-1.0
+    )
+    assert cfg_disabled.early_stopping_min_delta == -1.0
+
+    # Mutating values after construction is caught by validate()
+    cfg_mutated = nlconfig.TrainRunConfig(early_stopping=False)
+    cfg_mutated.early_stopping = True
+    cfg_mutated.early_stopping_patience = 0
+    with pytest.raises(
+        ValueError, match="early_stopping_patience must be at least 1"
+    ):
+        cfg_mutated.validate()
+
+    # Invalid mode
+    with pytest.raises(
+        ValueError, match="early_stopping_mode must be 'min' or 'max'"
+    ):
+        nlconfig.TrainRunConfig(
+            early_stopping=True, early_stopping_mode="invalid"
+        )
+
+
+def test_early_stopping_cli_parsing():
+    """Verify CLI parser parses and forwards early stopping arguments."""
+    # First-party
+    from neural_lam.train_model import build_parser
+
+    parser = build_parser()
+
+    # Defaults
+    args = parser.parse_args(["--config_path", "dummy.yaml"])
+    assert args.early_stopping is False
+    assert args.early_stopping_patience == 10
+    assert args.early_stopping_min_delta == 0.0
+    assert args.early_stopping_monitor == "val_mean_loss"
+    assert args.early_stopping_mode == "min"
+
+    # Explicit flags
+    args = parser.parse_args(
+        [
+            "--config_path",
+            "dummy.yaml",
+            "--early_stopping",
+            "--early_stopping_patience",
+            "5",
+            "--early_stopping_min_delta",
+            "0.05",
+            "--early_stopping_monitor",
+            "custom_val_loss",
+            "--early_stopping_mode",
+            "max",
+        ]
+    )
+    assert args.early_stopping is True
+    assert args.early_stopping_patience == 5
+    assert args.early_stopping_min_delta == 0.05
+    assert args.early_stopping_monitor == "custom_val_loss"
+    assert args.early_stopping_mode == "max"
+
+    # --no-early_stopping flag
+    args = parser.parse_args(
+        ["--config_path", "dummy.yaml", "--no-early_stopping"]
+    )
+    assert args.early_stopping is False
+
+
+def test_early_stopping_callback_registration(monkeypatch, tmp_path):
+    """
+    Verify pl.callbacks.EarlyStopping is registered only when enabled
+    and not in eval mode.
+    """
+    # First-party
+    from neural_lam import train_model
+
+    captured_callbacks = []
+
+    class MockTrainer:
+        def __init__(self, *args, callbacks=None, **kwargs):
+            nonlocal captured_callbacks
+            captured_callbacks = callbacks or []
+            self.global_rank = 0
+
+        def fit(self, *args, **kwargs):
+            pass
+
+        def test(self, *args, **kwargs):
+            pass
+
+    class DummyPredictor(StepPredictor):
+        def __init__(self, datastore):
+            super().__init__(datastore)
+            self.param = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, prev_state, prev_prev_state, forcing):
+            return prev_state + self.param * 0.0, None
+
+    monkeypatch.setattr(pl, "Trainer", MockTrainer)
+    monkeypatch.setattr(
+        train_model.utils, "setup_training_logger", lambda **kwargs: None
+    )
+    monkeypatch.setattr(
+        train_model.utils,
+        "init_training_logger_metrics",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        train_model,
+        "build_predictor",
+        lambda *args, **kwargs: DummyPredictor(datastore),
+    )
+
+    datastore = DummyDatastore(n_grid_points=400, n_timesteps=10)
+    config = nlconfig.NeuralLAMConfig(
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        }
+    )
+
+    # 1. Disabled (default)
+    train_config = nlconfig.TrainRunConfig(early_stopping=False)
+    train_model.fit(
+        model_config=nlconfig.ModelConfig(),
+        train_config=train_config,
+        data_config=nlconfig.DataConfig(),
+        compute_config=nlconfig.ComputeConfig(devices=["auto"]),
+        logging_config=nlconfig.LoggingConfig(runs_root=str(tmp_path)),
+        config=config,
+        datastore=datastore,
+    )
+    es_callbacks = [
+        c
+        for c in captured_callbacks
+        if isinstance(c, pl.callbacks.EarlyStopping)
+    ]
+    assert len(es_callbacks) == 0
+    ckpt_callbacks = [
+        c
+        for c in captured_callbacks
+        if isinstance(c, pl.callbacks.ModelCheckpoint)
+    ]
+    assert {c.filename for c in ckpt_callbacks} == {"min_val_loss", "last"}
+
+    # 2. Enabled
+    train_config = nlconfig.TrainRunConfig(
+        early_stopping=True,
+        early_stopping_patience=7,
+        early_stopping_min_delta=0.02,
+        early_stopping_monitor="val_mean_loss",
+        early_stopping_mode="min",
+    )
+    train_model.fit(
+        model_config=nlconfig.ModelConfig(),
+        train_config=train_config,
+        data_config=nlconfig.DataConfig(),
+        compute_config=nlconfig.ComputeConfig(devices=["auto"]),
+        logging_config=nlconfig.LoggingConfig(runs_root=str(tmp_path)),
+        config=config,
+        datastore=datastore,
+    )
+    es_callbacks = [
+        c
+        for c in captured_callbacks
+        if isinstance(c, pl.callbacks.EarlyStopping)
+    ]
+    assert len(es_callbacks) == 1
+    assert es_callbacks[0].monitor == "val_mean_loss"
+    assert es_callbacks[0].patience == 7
+    assert abs(es_callbacks[0].min_delta) == 0.02
+    assert es_callbacks[0].mode == "min"
+    ckpt_callbacks = [
+        c
+        for c in captured_callbacks
+        if isinstance(c, pl.callbacks.ModelCheckpoint)
+    ]
+    assert {c.filename for c in ckpt_callbacks} == {"min_val_loss", "last"}
+    assert any(
+        c.filename == "min_val_loss" and c.monitor == "val_mean_loss"
+        for c in ckpt_callbacks
+    )
+    assert any(
+        c.filename == "last" and c.monitor is None for c in ckpt_callbacks
+    )
+
+    # 3. Enabled but eval mode active
+    train_config = nlconfig.TrainRunConfig(
+        early_stopping=True,
+        eval="test",
+    )
+    train_model.fit(
+        model_config=nlconfig.ModelConfig(),
+        train_config=train_config,
+        data_config=nlconfig.DataConfig(),
+        compute_config=nlconfig.ComputeConfig(devices=["auto"]),
+        logging_config=nlconfig.LoggingConfig(runs_root=str(tmp_path)),
+        config=config,
+        datastore=datastore,
+    )
+    es_callbacks = [
+        c
+        for c in captured_callbacks
+        if isinstance(c, pl.callbacks.EarlyStopping)
+    ]
+    assert len(es_callbacks) == 0
+
+
+def _build_dummy_training_components():
+    """Build deterministic dummy model, config, datastore, and datamodule."""
+    datastore = DummyDatastore(n_grid_points=400, n_timesteps=10)
+    config = nlconfig.NeuralLAMConfig(
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=str(datastore.root_path),
+            )
+        }
+    )
+
+    class TrainableDummyPredictor(StepPredictor):
+        def __init__(self, ds):
+            super().__init__(ds)
+            self.param = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, prev_state, prev_prev_state, forcing):
+            return prev_state + self.param * 0.0, None
+
+    predictor = TrainableDummyPredictor(datastore)
+    forecaster = DeterministicARForecaster(
+        predictor=predictor,
+        datastore=datastore,
+        config=config,
+        loss="mse",
+    )
+    model = DeterministicForecastingModule(
+        forecaster=forecaster,
+        config=config,
+        datastore=datastore,
+        lr=1.0e-3,
+        n_example_pred=0,
+        val_steps_to_log=[1],
+    )
+    data_module = WeatherDataModule(
+        datastore=datastore,
+        ar_steps_train=1,
+        ar_steps_eval=1,
+        batch_size=1,
+        num_workers=0,
+        num_past_forcing_steps=0,
+        num_future_forcing_steps=0,
+    )
+    return datastore, config, predictor, model, data_module
+
+
+def _extract_early_stopping_state(ckpt_path):
+    """Return the serialized EarlyStopping state dict from a Lightning ckpt."""
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    for key, state in ckpt.get("callbacks", {}).items():
+        if key.startswith("EarlyStopping"):
+            return state
+    raise AssertionError(f"No EarlyStopping state found in {ckpt_path}")
+
+
+@pytest.mark.requires_training
+def test_early_stopping_terminates_training(tmp_path):
+    """Verify early stopping halts training when validation loss plateaus."""
+    _, _, _, model, data_module = _build_dummy_training_components()
+
+    # Patience of 2 with 10 max epochs: should stop around epoch 3
+    early_stopping_callback = pl.callbacks.EarlyStopping(
+        monitor="val_mean_loss",
+        patience=2,
+        min_delta=0.0,
+        mode="min",
+    )
+
+    trainer = pl.Trainer(
+        max_epochs=10,
+        accelerator="cpu",
+        devices=1,
+        callbacks=[early_stopping_callback],
+        check_val_every_n_epoch=1,
+        logger=False,
+        enable_checkpointing=False,
+        limit_train_batches=1,
+        limit_val_batches=1,
+        num_sanity_val_steps=0,
+    )
+
+    trainer.fit(model=model, datamodule=data_module)
+    assert trainer.current_epoch < 10, (
+        "Early stopping failed to halt training: ran for "
+        f"{trainer.current_epoch} epochs"
+    )
+    assert early_stopping_callback.stopped_epoch > 0
+
+
+@pytest.mark.requires_training
+def test_early_stopping_state_restored_from_checkpoint(tmp_path):
+    """
+    Verify that EarlyStopping callback state is serialized and restored
+    across checkpoints through trainer.fit(..., ckpt_path=...).
+    """
+    # Import train_model so PyTorch safe_globals are registered without
+    # using torch.serialization.safe_globals(), whose __exit__ strips
+    # previously registered globals for subsequent tests.
+    # First-party
+    import neural_lam.train_model  # noqa: F401
+
+    _, _, _, model, data_module = _build_dummy_training_components()
+
+    # Phase 1: Train for 2 epochs with patience=4.
+    # Non-improving constant loss increments wait_count to 1.
+    ckpt_cb = pl.callbacks.ModelCheckpoint(
+        dirpath=str(tmp_path),
+        filename="test_ckpt",
+        save_top_k=1,
+        monitor=None,
+    )
+    es_original = pl.callbacks.EarlyStopping(
+        monitor="val_mean_loss",
+        patience=4,
+        min_delta=0.0,
+        mode="min",
+    )
+    trainer1 = pl.Trainer(
+        max_epochs=2,
+        accelerator="cpu",
+        devices=1,
+        callbacks=[ckpt_cb, es_original],
+        check_val_every_n_epoch=1,
+        logger=False,
+        limit_train_batches=1,
+        limit_val_batches=1,
+        num_sanity_val_steps=0,
+    )
+    trainer1.fit(model=model, datamodule=data_module)
+
+    assert es_original.wait_count == 1
+    assert es_original.stopped_epoch == 0
+    ckpt_path = ckpt_cb.best_model_path
+    assert Path(ckpt_path).exists()
+
+    # Phase 2: Resume training with new trainer and new EarlyStopping instance.
+    # Setting max_epochs=5 provides exactly 3 remaining validation
+    # opportunities (epochs 2, 3, 4).
+    # - If state is restored: wait_count begins at 1 and increments
+    #   1 -> 2 -> 3 -> 4, reaching patience=4 and halting early with
+    #   stopped_epoch > 0.
+    # - If state is NOT restored (reset to 0): wait_count would only reach 3
+    #   and training would run through all 5 epochs without early stopping.
+    es_resumed = pl.callbacks.EarlyStopping(
+        monitor="val_mean_loss",
+        patience=4,
+        min_delta=0.0,
+        mode="min",
+    )
+    trainer2 = pl.Trainer(
+        max_epochs=5,
+        accelerator="cpu",
+        devices=1,
+        callbacks=[es_resumed],
+        check_val_every_n_epoch=1,
+        logger=False,
+        enable_checkpointing=False,
+        limit_train_batches=1,
+        limit_val_batches=1,
+        num_sanity_val_steps=0,
+    )
+
+    trainer2.fit(model=model, datamodule=data_module, ckpt_path=ckpt_path)
+
+    # Proves state was restored from checkpoint
+    assert es_resumed.wait_count >= 4
+    assert es_resumed.stopped_epoch > 0
+    assert trainer2.should_stop is True
+
+
+@pytest.mark.requires_training
+def test_early_stopping_val_interval_counts_checks(monkeypatch, tmp_path):
+    """
+    Verify patience counts validation checks rather than epochs when
+    val_interval > 1 through train_model.fit().
+    """
+    # First-party
+    from neural_lam import train_model
+
+    datastore, config, predictor, _, _ = _build_dummy_training_components()
+    monkeypatch.setattr(
+        train_model,
+        "build_predictor",
+        lambda *args, **kwargs: predictor,
+    )
+
+    # With val_interval=2 and patience=2:
+    # val runs at epochs 1 (best), 3 (wait=1), 5 (wait=2 -> stop).
+    run = train_model.fit(
+        model_config=nlconfig.ModelConfig(),
+        train_config=nlconfig.TrainRunConfig(
+            epochs=10,
+            batch_size=1,
+            ar_steps_train=1,
+            ar_steps_eval=1,
+            loss="mse",
+            val_interval=2,
+            num_sanity_val_steps=0,
+            val_steps_to_log=[1],
+            n_example_pred=0,
+            early_stopping=True,
+            early_stopping_patience=2,
+        ),
+        data_config=nlconfig.DataConfig(
+            num_past_forcing_steps=0,
+            num_future_forcing_steps=0,
+            num_workers=0,
+        ),
+        compute_config=nlconfig.ComputeConfig(devices=1),
+        logging_config=nlconfig.LoggingConfig(
+            runs_root=str(tmp_path),
+            logger_run_name="es_val_interval",
+        ),
+        config=config,
+        datastore=datastore,
+    )
+
+    last_ckpt = run.checkpoint_dir / "last.ckpt"
+    assert last_ckpt.exists()
+    es_state = _extract_early_stopping_state(last_ckpt)
+    assert es_state["wait_count"] == 2
+    assert es_state["stopped_epoch"] == 5
+
+
+@pytest.mark.requires_training
+def test_early_stopping_mode_max_and_min_delta(tmp_path):
+    """Verify mode='max' and non-zero min_delta thresholds."""
+    # Third-party
+    from torch.utils.data import DataLoader, TensorDataset
+
+    class SequenceMetricModule(pl.LightningModule):
+        def __init__(self, scores):
+            super().__init__()
+            self.scores = scores
+            self.layer = torch.nn.Linear(1, 1)
+            self.val_call = 0
+
+        def training_step(self, batch, batch_idx):
+            x, y = batch
+            return torch.nn.functional.mse_loss(self.layer(x), y)
+
+        def validation_step(self, batch, batch_idx):
+            score = self.scores[self.val_call]
+            self.val_call += 1
+            self.log("val_score", torch.tensor(score), on_epoch=True)
+
+        def configure_optimizers(self):
+            return torch.optim.SGD(self.parameters(), lr=0.0)
+
+    loader = DataLoader(
+        TensorDataset(torch.zeros(1, 1), torch.zeros(1, 1)), batch_size=1
+    )
+    # Epoch 0: 1.0 (baseline)
+    # Epoch 1: 1.6 (+0.6 >= min_delta 0.5 -> improves, best=1.6, wait=0)
+    # Epoch 2: 1.8 (+0.2 < 0.5 -> wait=1)
+    # Epoch 3: 1.9 (+0.3 < 0.5 -> wait=2 == patience -> stops)
+    module = SequenceMetricModule([1.0, 1.6, 1.8, 1.9, 2.0])
+    es_cb = pl.callbacks.EarlyStopping(
+        monitor="val_score",
+        patience=2,
+        min_delta=0.5,
+        mode="max",
+    )
+    trainer = pl.Trainer(
+        max_epochs=5,
+        accelerator="cpu",
+        devices=1,
+        callbacks=[es_cb],
+        logger=False,
+        enable_checkpointing=False,
+        num_sanity_val_steps=0,
+    )
+    trainer.fit(module, train_dataloaders=loader, val_dataloaders=loader)
+
+    assert es_cb.best_score.item() == pytest.approx(1.6)
+    assert es_cb.wait_count == 2
+    assert es_cb.stopped_epoch == 3
+    assert trainer.should_stop is True
+
+
+@pytest.mark.requires_training
+def test_early_stopping_fit_and_resume_pipeline(monkeypatch, tmp_path):
+    """
+    Verify end-to-end early stopping, checkpoint preservation, and callback
+    state restoration through train_model.fit(..., load=...).
+    """
+    # First-party
+    from neural_lam import train_model
+
+    datastore, config, predictor, _, _ = _build_dummy_training_components()
+    monkeypatch.setattr(
+        train_model,
+        "build_predictor",
+        lambda *args, **kwargs: predictor,
+    )
+
+    common_kwargs = dict(
+        model_config=nlconfig.ModelConfig(),
+        data_config=nlconfig.DataConfig(
+            num_past_forcing_steps=0,
+            num_future_forcing_steps=0,
+            num_workers=0,
+        ),
+        compute_config=nlconfig.ComputeConfig(devices=1),
+        config=config,
+        datastore=datastore,
+    )
+
+    # Phase 1: Train for 2 epochs with patience=4 -> wait_count reaches 1
+    run1 = train_model.fit(
+        train_config=nlconfig.TrainRunConfig(
+            epochs=2,
+            batch_size=1,
+            ar_steps_train=1,
+            ar_steps_eval=1,
+            loss="mse",
+            val_interval=1,
+            num_sanity_val_steps=0,
+            val_steps_to_log=[1],
+            n_example_pred=0,
+            early_stopping=True,
+            early_stopping_patience=4,
+        ),
+        logging_config=nlconfig.LoggingConfig(
+            runs_root=str(tmp_path),
+            logger_run_name="fit_phase1",
+        ),
+        **common_kwargs,
+    )
+
+    best_ckpt1 = run1.checkpoint_dir / "min_val_loss.ckpt"
+    last_ckpt1 = run1.checkpoint_dir / "last.ckpt"
+    assert best_ckpt1.exists()
+    assert last_ckpt1.exists()
+    assert run1.checkpoint_path == best_ckpt1
+    state1 = _extract_early_stopping_state(last_ckpt1)
+    assert state1["wait_count"] == 1
+    assert state1["stopped_epoch"] == 0
+
+    # Phase 2: Resume via load=last.ckpt with epochs=5 (3 remaining checks).
+    # Only if wait_count=1 was restored can it reach patience=4 and stop.
+    run2 = train_model.fit(
+        train_config=nlconfig.TrainRunConfig(
+            epochs=5,
+            batch_size=1,
+            ar_steps_train=1,
+            ar_steps_eval=1,
+            loss="mse",
+            val_interval=1,
+            num_sanity_val_steps=0,
+            val_steps_to_log=[1],
+            n_example_pred=0,
+            load=str(last_ckpt1),
+            early_stopping=True,
+            early_stopping_patience=4,
+        ),
+        logging_config=nlconfig.LoggingConfig(
+            runs_root=str(tmp_path),
+            logger_run_name="fit_phase2",
+        ),
+        **common_kwargs,
+    )
+
+    best_ckpt2 = run2.checkpoint_dir / "min_val_loss.ckpt"
+    last_ckpt2 = run2.checkpoint_dir / "last.ckpt"
+    assert best_ckpt2.exists()
+    assert last_ckpt2.exists()
+    state2 = _extract_early_stopping_state(last_ckpt2)
+    assert state2["wait_count"] == 4
+    assert state2["stopped_epoch"] == 4
