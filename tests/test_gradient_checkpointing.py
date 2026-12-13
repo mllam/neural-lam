@@ -119,6 +119,8 @@ def test_ar_forecaster_gradient_checkpointing_numerical_parity(output_std):
 @pytest.mark.parametrize(
     ("training", "checkpointing", "expected_calls"),
     [
+        # 4 rollout steps + 1 for the static embedding computed once before
+        # the rollout loop
         (True, True, 5),
         (True, False, 0),
         (False, True, 0),

@@ -68,8 +68,10 @@ def unroll_forecast(
         forecaster already holds is reused.
     static_embeddings : Any or None
         Precomputed static embeddings reused across all autoregressive steps.
-        If ``None``, static features are embedded once via
-        ``predictor.embed_static_features()``.
+        If ``None`` and ``predictor`` has an ``embed_static_features``
+        method, static features are embedded once via that method. Plain
+        callables without it (e.g. a ``functools.partial``) are called
+        without ``static_embeddings``.
     gradient_checkpointing : bool, default False
         If True, wrap each predictor call and the static embedding operation
         in ``torch.utils.checkpoint`` so their activations are recomputed in
@@ -94,15 +96,19 @@ def unroll_forecast(
     pred_std_list = []
     pred_steps = forcing_features.shape[1]
 
-    # Embed static features once and reuse them in every step
-    if static_embeddings is None:
+    # Embed static features once and reuse them in every step. The predictor
+    # may be a plain callable (e.g. a functools.partial) without this hook.
+    embed_static_features = getattr(predictor, "embed_static_features", None)
+    if static_embeddings is None and embed_static_features is not None:
         if gradient_checkpointing:
             static_embeddings = torch.utils.checkpoint.checkpoint(
-                predictor.embed_static_features, use_reentrant=False
+                embed_static_features, use_reentrant=False
             )
         else:
-            static_embeddings = predictor.embed_static_features()
+            static_embeddings = embed_static_features()
 
+    # Only pass static_embeddings when there are some: predictors whose
+    # embed_static_features returns None do not accept the keyword.
     step_kwargs = (
         {}
         if static_embeddings is None
@@ -114,23 +120,14 @@ def unroll_forecast(
         boundary_state = boundary_states[:, i]
 
         if gradient_checkpointing:
-            if static_embeddings is not None:
-                pred_state, pred_std = torch.utils.checkpoint.checkpoint(
-                    predictor,
-                    prev_state,
-                    prev_prev_state,
-                    forcing,
-                    use_reentrant=False,
-                    static_embeddings=static_embeddings,
-                )
-            else:
-                pred_state, pred_std = torch.utils.checkpoint.checkpoint(
-                    predictor,
-                    prev_state,
-                    prev_prev_state,
-                    forcing,
-                    use_reentrant=False,
-                )
+            pred_state, pred_std = torch.utils.checkpoint.checkpoint(
+                predictor,
+                prev_state,
+                prev_prev_state,
+                forcing,
+                use_reentrant=False,
+                **step_kwargs,
+            )
         else:
             pred_state, pred_std = predictor(
                 prev_state, prev_prev_state, forcing, **step_kwargs
