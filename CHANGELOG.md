@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Cache static mesh and edge feature embeddings across autoregressive rollout steps in `DeterministicARForecaster` for `GraphLAM` and hierarchical graph models [\#817](https://github.com/mllam/neural-lam/pull/817) @Sharkyii
+- Add Graph-EFM ensemble forecasting with variational training and CRPS
+  [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 
 - Add deterministic and probabilistic forecaster/module interfaces with
   shared autoregressive unrolling and forecaster-owned training objectives.
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
 - Raise a `ValueError` for `--val_interval` below 1 in `train_model.fit`; `0` previously crashed with a `ZeroDivisionError` inside Lightning after the model was built, and negative values were silently accepted [\#847](https://github.com/mllam/neural-lam/pull/847) @nikhil3495
+
+- Fix CLI usage in the datastores guide: the `mllam_data_prep` commands passed the datastore config with a nonexistent `--config` flag instead of as a positional argument, and the `compute_standardization_stats` command passed it positionally instead of with `--datastore_config_path` [\#893](https://github.com/mllam/neural-lam/pull/893) @Ritwik389
 
 - Fix shifted test spatial loss map titles and `spatial_loss_maps/loss_t{n}.pdf` filenames when `val_steps_to_log` contains steps outside the evaluation rollout [\#752](https://github.com/mllam/neural-lam/pull/752) @vikramsingh920
 
