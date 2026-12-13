@@ -10,6 +10,7 @@ from torch import nn
 from torch.distributions import Normal
 
 # First-party
+from neural_lam import metrics
 from neural_lam.models.forecasters.graph_efm import GraphEFMForecaster
 from tests.dummy_datastore import DummyDatastore
 
@@ -223,3 +224,224 @@ def test_prior_ensemble_caches_embeddings_without_caching_samples(objective):
     assert predictor.embedding_calls == 1
     assert not torch.equal(ensemble[:, 0, :, mask], ensemble[:, 1, :, mask])
     torch.testing.assert_close(ensemble[:, 0, :, ~mask], target[:, :, ~mask])
+
+
+def _config_for_weights(weights):
+    """Build a config with manual state weights in datastore order."""
+    # First-party
+    from neural_lam.config import (
+        ManualStateFeatureWeighting,
+        NeuralLAMConfig,
+        TrainingConfig,
+    )
+
+    datastore = DummyDatastore(n_grid_points=25)
+    names = datastore.get_vars_names(category="state")
+    config = NeuralLAMConfig(
+        datastores={},
+        training=TrainingConfig(
+            state_feature_weighting=ManualStateFeatureWeighting(
+                weights=dict(zip(names, weights, strict=True))
+            )
+        ),
+    )
+    return datastore, config
+
+
+def _weighted_objective(weights):
+    """Build an objective with CRPS feature weights enabled."""
+    datastore, config = _config_for_weights(weights)
+    forecaster = GraphEFMForecaster(
+        ObjectivePredictor(),
+        datastore,
+        config=config,
+        kl_beta=0,
+        crps_weight=0.7,
+        crps_use_feature_weights=True,
+    )
+    mask = forecaster.interior_mask[0, :, 0].bool()
+    init = torch.zeros(2, 2, 25, 5)
+    forcing = torch.zeros(2, 3, 25, 6)
+    target = torch.ones(2, 3, 25, 5)
+    return forecaster, mask, init, forcing, target, torch.tensor(weights)
+
+
+def test_crps_feature_weights_scale_per_variable_scores():
+    """Weighted CRPS multiplies each variable before summing."""
+    weights = [0.5, 1.0, 1.5, 2.0, 2.5]
+    forecaster, mask, init, forcing, target, weight_tensor = (
+        _weighted_objective(weights)
+    )
+    torch.manual_seed(7)
+    ensemble = torch.randn(2, 3, 3, 25, 5)
+    forecaster.sample_ensemble = Mock(return_value=(ensemble, None))
+
+    _, logs = forecaster.compute_training_loss(init, forcing, target, mask)
+    per_var = metrics.crps_ens_fair(
+        ensemble,
+        target,
+        mask=mask,
+        average_grid=True,
+        sum_vars=False,
+    )
+    expected = (per_var * weight_tensor).sum(dim=-1).mean()
+    torch.testing.assert_close(logs["crps"], expected)
+
+
+def test_crps_default_still_sums_variable_scores(objective):
+    """Without the flag, CRPS keeps the unweighted variable sum."""
+    forecaster, predictor, mask, init, forcing, target = objective
+    forecaster.kl_beta = 0
+    forecaster.crps_weight = 0.7
+    assert forecaster.crps_feature_weights is None
+    torch.manual_seed(7)
+    ensemble = torch.randn(2, 3, 3, 25, 5)
+    forecaster.sample_ensemble = Mock(return_value=(ensemble, None))
+
+    _, logs = forecaster.compute_training_loss(init, forcing, target, mask)
+    expected = metrics.crps_ens_fair(
+        ensemble,
+        target,
+        mask=mask,
+        average_grid=True,
+        sum_vars=True,
+    ).mean()
+    torch.testing.assert_close(logs["crps"], expected)
+
+
+def test_uniform_crps_feature_weights_average_over_variables():
+    """Uniform weights turn the variable sum into a variable mean."""
+    # First-party
+    from neural_lam.config import (
+        NeuralLAMConfig,
+        TrainingConfig,
+        UniformFeatureWeighting,
+    )
+
+    datastore = DummyDatastore(n_grid_points=25)
+    config = NeuralLAMConfig(
+        datastores={},
+        training=TrainingConfig(
+            state_feature_weighting=UniformFeatureWeighting()
+        ),
+    )
+    forecaster = GraphEFMForecaster(
+        ObjectivePredictor(),
+        datastore,
+        config=config,
+        kl_beta=0,
+        crps_weight=0.7,
+        crps_use_feature_weights=True,
+    )
+    mask = forecaster.interior_mask[0, :, 0].bool()
+    init = torch.zeros(2, 2, 25, 5)
+    forcing = torch.zeros(2, 3, 25, 6)
+    target = torch.ones(2, 3, 25, 5)
+    torch.manual_seed(7)
+    ensemble = torch.randn(2, 3, 3, 25, 5)
+    forecaster.sample_ensemble = Mock(return_value=(ensemble, None))
+
+    _, logs = forecaster.compute_training_loss(init, forcing, target, mask)
+    per_var = metrics.crps_ens_fair(
+        ensemble,
+        target,
+        mask=mask,
+        average_grid=True,
+        sum_vars=False,
+    )
+    unweighted = metrics.crps_ens_fair(
+        ensemble,
+        target,
+        mask=mask,
+        average_grid=True,
+        sum_vars=True,
+    ).mean()
+    torch.testing.assert_close(logs["crps"], per_var.mean(dim=-1).mean())
+    torch.testing.assert_close(logs["crps"], unweighted / 5)
+
+
+def test_crps_feature_weights_require_config():
+    """Enabling weighted CRPS without a config fails clearly."""
+    with pytest.raises(ValueError, match="require a config"):
+        GraphEFMForecaster(
+            ObjectivePredictor(),
+            DummyDatastore(n_grid_points=25),
+            crps_use_feature_weights=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [1.0, 1.0, 1.0, 1.0, float("nan")],
+        [1.0, 1.0, 1.0, 1.0, -1.0],
+    ],
+)
+def test_invalid_crps_feature_weights(weights):
+    """Non-finite or negative weights are rejected."""
+    datastore, config = _config_for_weights(weights)
+    with pytest.raises(ValueError, match="finite and nonnegative"):
+        GraphEFMForecaster(
+            ObjectivePredictor(),
+            datastore,
+            config=config,
+            crps_use_feature_weights=True,
+        )
+
+
+def test_crps_feature_weights_cli_default_and_enabled():
+    """The CLI flag defaults off and can be enabled explicitly."""
+    # First-party
+    from neural_lam.config import TrainRunConfig
+    from neural_lam.train_model import build_parser
+
+    parser = build_parser()
+    default_args = parser.parse_args(["--config_path", "unused.yaml"])
+    assert default_args.crps_use_feature_weights is False
+    enabled_args = parser.parse_args(
+        ["--config_path", "unused.yaml", "--crps_use_feature_weights"]
+    )
+    assert enabled_args.crps_use_feature_weights is True
+    assert TrainRunConfig().crps_use_feature_weights is False
+
+
+def test_build_forecaster_propagates_crps_feature_weights():
+    """The run config setting reaches the Graph-EFM forecaster."""
+    # Standard library
+    from argparse import Namespace
+
+    # First-party
+    from neural_lam.config import (
+        NeuralLAMConfig,
+        TrainingConfig,
+        UniformFeatureWeighting,
+    )
+    from neural_lam.models.step_predictors.graph.graph_efm import GraphEFM
+    from neural_lam.train_model import build_forecaster
+
+    datastore = DummyDatastore(n_grid_points=25)
+    config = NeuralLAMConfig(
+        datastores={},
+        training=TrainingConfig(
+            state_feature_weighting=UniformFeatureWeighting()
+        ),
+    )
+    args = Namespace(
+        crps_use_feature_weights=True,
+        kl_beta=0.0,
+        crps_weight=0.7,
+        crps_members=2,
+        eval_ensemble_size=3,
+        gradient_checkpointing=False,
+    )
+    forecaster, _, module_kwargs = build_forecaster(
+        args,
+        config,
+        datastore,
+        Mock(spec=GraphEFM),
+    )
+    torch.testing.assert_close(
+        forecaster.crps_feature_weights,
+        torch.full((5,), 0.2),
+    )
+    assert module_kwargs == {"eval_ensemble_size": 3}

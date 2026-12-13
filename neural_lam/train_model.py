@@ -283,6 +283,11 @@ def build_forecaster(
             kl_beta=getattr(args, "kl_beta", defaults.kl_beta),
             crps_weight=getattr(args, "crps_weight", defaults.crps_weight),
             crps_members=getattr(args, "crps_members", defaults.crps_members),
+            crps_use_feature_weights=getattr(
+                args,
+                "crps_use_feature_weights",
+                defaults.crps_use_feature_weights,
+            ),
         )
         return (
             forecaster,
@@ -300,7 +305,6 @@ def build_forecaster(
             config=config,
             loss=args.loss,
             gradient_checkpointing=gradient_checkpointing,
-            crps_use_feature_weights=config.training.crps_use_feature_weights,
         ),
         DeterministicForecastingModule,
         {},
@@ -555,6 +559,12 @@ def build_parser() -> ArgumentParser:
             help=f"Graph-EFM {name.replace('_', ' ')}",
         )
 
+    efm_group.add_argument(
+        "--crps_use_feature_weights",
+        action="store_true",
+        help="Apply configured state feature weights to training CRPS",
+    )
+
     # Training options
     train_group = parser.add_argument_group("Training Options")
     train_group.add_argument(
@@ -579,12 +589,6 @@ def build_parser() -> ArgumentParser:
         default="wmse",
         help="Deterministic loss function, see metrics.py. Graph-EFM uses "
         "a Gaussian likelihood with --kl_beta and --crps_weight.",
-    )
-    train_group.add_argument(
-        "--crps-use-feature-weights",
-        action="store_true",
-        default=False,
-        help="If set, apply per-variable feature weights to the CRPS training loss.",
     )
     train_group.add_argument(
         "--lr", type=float, default=1e-3, help="learning rate"

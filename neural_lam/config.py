@@ -116,7 +116,6 @@ class TrainingConfig:
     state_feature_weighting: (
         ManualStateFeatureWeighting | UniformFeatureWeighting
     ) = dataclasses.field(default_factory=UniformFeatureWeighting)
-    crps_use_feature_weights: bool = False
 
     output_clamping: OutputClamping = dataclasses.field(
         default_factory=OutputClamping
@@ -378,6 +377,8 @@ class TrainRunConfig:
         Independent prior trajectories for fair CRPS; defaults to 2.
     eval_ensemble_size : int, default 5
         Graph-EFM evaluation ensemble size; defaults to 5.
+    crps_use_feature_weights : bool, default False
+        Apply configured state feature weights to Graph-EFM training CRPS.
     """
 
     epochs: int = 200
@@ -406,6 +407,7 @@ class TrainRunConfig:
     crps_weight: float = 0.0
     crps_members: int = 2
     eval_ensemble_size: int = 5
+    crps_use_feature_weights: bool = False
 
 
 @dataclasses.dataclass
