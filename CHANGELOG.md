@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- Add `migrations/README.md` describing which `MDPDatastore` datasets are affected by the mllam-data-prep `calc_stats` and convex hull margin bugs ([mllam-data-prep\#111](https://github.com/mllam/mllam-data-prep/pull/111), [mllam-data-prep\#116](https://github.com/mllam/mllam-data-prep/pull/116)), how to repair or recreate them, and that doing so changes the behaviour of existing checkpoints, since normalisation statistics are read from the datastore rather than stored in checkpoints [\#940](https://github.com/mllam/neural-lam/pull/940) @Sharkyii
+
 - Speed up the training tests by trimming Lightning Trainer and DataLoader overhead, and test the spawned DataLoader workers separately [\#812](https://github.com/mllam/neural-lam/pull/812) @Karvy-Singh
 
 - Add automated PR claim check workflow (`pr-claim-check.yml`) and triage script to flag pull requests without a linked issue, competing PRs for the same issue, or unedited PR template placeholders [\#819](https://github.com/mllam/neural-lam/pull/819) @GiGiKoneti
