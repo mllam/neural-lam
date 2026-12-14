@@ -2,6 +2,7 @@
 
 # Standard library
 from collections.abc import Callable
+from typing import Any
 
 # Third-party
 import torch
@@ -18,6 +19,7 @@ def unroll_forecast(
     boundary_states: torch.Tensor,
     boundary_mask: torch.Tensor,
     interior_mask: torch.Tensor,
+    static_embeddings: Any | None = None,
     gradient_checkpointing: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """
@@ -64,11 +66,17 @@ def unroll_forecast(
         Shape ``(1, num_grid_nodes, 1)``. The complement of
         ``boundary_mask``, passed in rather than derived so the buffer the
         forecaster already holds is reused.
+    static_embeddings : Any or None
+        Precomputed static embeddings reused across all autoregressive steps.
+        If ``None`` and ``predictor`` has an ``embed_static_features``
+        method, static features are embedded once via that method. Plain
+        callables without it (e.g. a ``functools.partial``) are called
+        without ``static_embeddings``.
     gradient_checkpointing : bool, default False
-        If True, wrap each predictor call in ``torch.utils.checkpoint`` so
-        its activations are recomputed in the backward pass instead of stored.
-        Lowers peak memory when unrolling more than one step, at the cost of
-        extra compute.
+        If True, wrap each predictor call and the static embedding operation
+        in ``torch.utils.checkpoint`` so their activations are recomputed in
+        the backward pass instead of stored. Lowers peak memory when unrolling
+        more than one step, at the cost of extra compute.
 
     Returns
     -------
@@ -88,6 +96,25 @@ def unroll_forecast(
     pred_std_list = []
     pred_steps = forcing_features.shape[1]
 
+    # Embed static features once and reuse them in every step. The predictor
+    # may be a plain callable (e.g. a functools.partial) without this hook.
+    embed_static_features = getattr(predictor, "embed_static_features", None)
+    if static_embeddings is None and embed_static_features is not None:
+        if gradient_checkpointing:
+            static_embeddings = torch.utils.checkpoint.checkpoint(
+                embed_static_features, use_reentrant=False
+            )
+        else:
+            static_embeddings = embed_static_features()
+
+    # Only pass static_embeddings when there are some: predictors whose
+    # embed_static_features returns None do not accept the keyword.
+    step_kwargs = (
+        {}
+        if static_embeddings is None
+        else {"static_embeddings": static_embeddings}
+    )
+
     for i in range(pred_steps):
         forcing = forcing_features[:, i]
         boundary_state = boundary_states[:, i]
@@ -99,10 +126,11 @@ def unroll_forecast(
                 prev_prev_state,
                 forcing,
                 use_reentrant=False,
+                **step_kwargs,
             )
         else:
             pred_state, pred_std = predictor(
-                prev_state, prev_prev_state, forcing
+                prev_state, prev_prev_state, forcing, **step_kwargs
             )
 
         new_state = boundary_mask * boundary_state + interior_mask * pred_state

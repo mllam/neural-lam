@@ -45,7 +45,7 @@ class BaseGraphEFM(StepPredictor):
     :meth:`build_learnable_prior` when learned and to
     :attr:`latent_spatial_dim` for the constant prior's node count.
     Concrete subclasses build the mesh embedders and the encoder/decoder
-    latent modules, and implement :meth:`embedd_mesh`,
+    latent modules, and implement :meth:`embed_static_mesh_features`,
     :meth:`check_graph_type`, :meth:`build_learnable_prior` and
     :attr:`latent_spatial_dim`. See :class:`GraphEFM` (hierarchical graph)
     and :class:`GraphEFMMultiScale` (flat graph).
@@ -345,24 +345,20 @@ class BaseGraphEFM(StepPredictor):
             grid_current_features
         )  # (B, num_grid_nodes, hidden_dim)
 
-    def embedd_mesh(self, batch_size: int) -> dict[str, Any]:
+    def embed_static_mesh_features(self) -> dict[str, Any]:
         """
         Embed static mesh node and intra-mesh edge features.
-
-        Parameters
-        ----------
-        batch_size : int
-            Batch size to expand the embeddings to.
 
         Returns
         -------
         dict
-            Mesh-related entries of the graph embedding (``mesh``, ``m2m``
+            Mesh-related entries of the static embeddings (``mesh``, ``m2m``
             and, for hierarchical graphs, ``mesh_up`` and ``mesh_down``).
-            Entries are tensors of shape ``(B, *, hidden_dim)`` for flat graphs
-            and per-level lists of such tensors for hierarchical graphs.
+            Entries are tensors of shape ``(*, hidden_dim)`` for flat graphs
+            and per-level lists of such tensors for hierarchical graphs,
+            without a batch dimension.
         """
-        raise NotImplementedError("embedd_mesh not implemented")
+        raise NotImplementedError("embed_static_mesh_features not implemented")
 
     def embedd_grid(
         self,
@@ -404,30 +400,57 @@ class BaseGraphEFM(StepPredictor):
 
         return grid_emb
 
-    def embedd_graph(self, batch_size: int) -> dict[str, Any]:
-        """Embed static graph features once for an autoregressive rollout.
+    def embed_static_features(self) -> dict[str, Any]:
+        """
+        Embed all static graph features once for reuse across
+        autoregressive rollout steps and ensemble members.
 
-        Parameters
-        ----------
-        batch_size : int
-            Number of samples to expand the embeddings to.
+        The embeddings carry no batch dimension, so one set serves any
+        batch size; :meth:`expand_static_embeddings` adds it per call.
+        ``unroll_forecast`` calls this hook once per rollout and passes the
+        result to ``forward`` as ``static_embeddings``.
 
         Returns
         -------
         dict[str, Any]
-            Node and edge embeddings with batch and hidden dimensions.
+            Entries ``g2m``: ``(num_edges_g2m, hidden_dim)`` and ``m2g``:
+            ``(num_edges_m2g, hidden_dim)``, plus the mesh entries from
+            :meth:`embed_static_mesh_features`.
         """
-        graph_emb = {
-            "g2m": self.expand_to_batch(
-                self.g2m_embedder(self.g2m_features), batch_size
-            ),  # (B, num_edges_g2m, hidden_dim)
-            "m2g": self.expand_to_batch(
-                self.m2g_embedder(self.m2g_features), batch_size
-            ),  # (B, num_edges_m2g, hidden_dim)
+        static_embeddings = {
+            "g2m": self.g2m_embedder(self.g2m_features),
+            "m2g": self.m2g_embedder(self.m2g_features),
         }
-        graph_emb.update(self.embedd_mesh(batch_size))
+        static_embeddings.update(self.embed_static_mesh_features())
+        return static_embeddings
 
-        return graph_emb
+    def expand_static_embeddings(
+        self, static_embeddings: dict[str, Any], batch_size: int
+    ) -> dict[str, Any]:
+        """
+        Expand static embeddings with a batch dimension for the latent
+        modules. Expanding creates views, so no memory is copied.
+
+        Parameters
+        ----------
+        static_embeddings : dict[str, Any]
+            Output of :meth:`embed_static_features`.
+        batch_size : int
+            Batch size to expand the embeddings to.
+
+        Returns
+        -------
+        dict[str, Any]
+            Same entries, each tensor of shape ``(B, *, hidden_dim)``.
+        """
+        return {
+            key: (
+                [self.expand_to_batch(emb, batch_size) for emb in value]
+                if isinstance(value, list)
+                else self.expand_to_batch(value, batch_size)
+            )
+            for key, value in static_embeddings.items()
+        }
 
     def posterior_step(
         self,
@@ -435,7 +458,7 @@ class BaseGraphEFM(StepPredictor):
         prev_prev_state: torch.Tensor,
         forcing: torch.Tensor,
         target_state: torch.Tensor,
-        graph_emb: dict[str, Any] | None = None,
+        static_embeddings: dict[str, Any] | None = None,
         compute_prior: bool = True,
     ) -> tuple[
         torch.distributions.Normal | None,
@@ -455,9 +478,9 @@ class BaseGraphEFM(StepPredictor):
             Shape ``(B, num_grid_nodes, num_windowed_forcing_vars)``.
         target_state : torch.Tensor
             Shape as ``prev_state``. Posterior conditioning target.
-        graph_emb : dict[str, Any] or None, optional
-            Static graph embeddings from ``embedd_graph``. Computed from
-            the predictor buffers when omitted.
+        static_embeddings : dict[str, Any] or None, optional
+            Output of ``embed_static_features``, reused across rollout
+            steps. Computed from the predictor buffers when omitted.
         compute_prior : bool, optional
             Compute the prior for the KL term. Default True.
 
@@ -472,8 +495,11 @@ class BaseGraphEFM(StepPredictor):
         pred_std : torch.Tensor or None
             Shape as ``prev_state``. Conditional observation std, if enabled.
         """
-        if graph_emb is None:
-            graph_emb = self.embedd_graph(prev_state.shape[0])
+        if static_embeddings is None:
+            static_embeddings = self.embed_static_features()
+        graph_emb = self.expand_static_embeddings(
+            static_embeddings, prev_state.shape[0]
+        )
         grid_emb = self.embedd_grid(prev_state, prev_prev_state, forcing)
         target_emb = self.embedd_grid_with_target(
             prev_state, prev_prev_state, forcing, target_state
@@ -527,7 +553,7 @@ class BaseGraphEFM(StepPredictor):
         prev_state: torch.Tensor,
         prev_prev_state: torch.Tensor,
         forcing: torch.Tensor,
-        graph_emb: dict[str, Any] | None = None,
+        static_embeddings: dict[str, Any] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
         Sample one time step prediction: embed features, sample the latent
@@ -543,10 +569,10 @@ class BaseGraphEFM(StepPredictor):
             Shape ``(B, num_grid_nodes, num_state_vars)``. ``X_{t-1}``.
         forcing : torch.Tensor
             Shape ``(B, num_grid_nodes, num_windowed_forcing_vars)``.
-        graph_emb : dict[str, Any] or None, optional
-            Static embeddings from ``embedd_graph``. Reuse within one
-            rollout to avoid embedding the graph at each step. Computed
-            on demand when omitted; no embeddings persist across batches.
+        static_embeddings : dict[str, Any] or None, optional
+            Output of ``embed_static_features``. Reuse within one rollout
+            to avoid embedding the graph at each step. Computed on demand
+            when omitted; no embeddings persist across batches.
 
         Returns
         -------
@@ -560,8 +586,11 @@ class BaseGraphEFM(StepPredictor):
         # embed all features
         grid_prev_emb = self.embedd_grid(prev_state, prev_prev_state, forcing)
 
-        if graph_emb is None:
-            graph_emb = self.embedd_graph(prev_state.shape[0])
+        if static_embeddings is None:
+            static_embeddings = self.embed_static_features()
+        graph_emb = self.expand_static_embeddings(
+            static_embeddings, prev_state.shape[0]
+        )
 
         # Compute prior
         prior_dist = self.prior_model(
@@ -852,38 +881,33 @@ class GraphEFM(BaseGraphEFM):
             output_dist=prior_dist,
         )
 
-    def embedd_mesh(self, batch_size: int) -> dict[str, Any]:
+    def embed_static_mesh_features(self) -> dict[str, Any]:
         """
         Embed static mesh node and intra-mesh edge features per level.
-
-        Parameters
-        ----------
-        batch_size : int
-            Batch size to expand the embeddings to.
 
         Returns
         -------
         dict
             Entries ``mesh``, ``m2m``, ``mesh_up`` and ``mesh_down``, each
-            a list with one ``(B, *, hidden_dim)`` tensor per mesh level (or
-            inter-level connection).
+            a list with one ``(*, hidden_dim)`` tensor per mesh level (or
+            inter-level connection), without a batch dimension.
         """
         mesh_emb = {
             "mesh": [
-                self.expand_to_batch(emb(node_static_features), batch_size)
+                emb(node_static_features)
                 for emb, node_static_features in zip(
                     self.mesh_embedders,
                     self.mesh_static_features,
                 )
             ],
             "mesh_up": [
-                self.expand_to_batch(emb(edge_feat), batch_size)
+                emb(edge_feat)
                 for emb, edge_feat in zip(
                     self.mesh_up_embedders, self.mesh_up_features
                 )
             ],
             "mesh_down": [
-                self.expand_to_batch(emb(edge_feat), batch_size)
+                emb(edge_feat)
                 for emb, edge_feat in zip(
                     self.mesh_down_embedders, self.mesh_down_features
                 )
@@ -892,7 +916,7 @@ class GraphEFM(BaseGraphEFM):
 
         if self.embedd_m2m:
             mesh_emb["m2m"] = [
-                self.expand_to_batch(emb(edge_feat), batch_size)
+                emb(edge_feat)
                 for emb, edge_feat in zip(self.m2m_embedders, self.m2m_features)
             ]
         else:
@@ -1122,26 +1146,18 @@ class GraphEFMMultiScale(BaseGraphEFM):
             output_dist=prior_dist,
         )
 
-    def embedd_mesh(self, batch_size: int) -> dict[str, Any]:
+    def embed_static_mesh_features(self) -> dict[str, Any]:
         """
         Embed static mesh node and intra-mesh edge features.
-
-        Parameters
-        ----------
-        batch_size : int
-            Batch size to expand the embeddings to.
 
         Returns
         -------
         dict
-            Entries ``mesh``: ``(B, num_mesh_nodes, hidden_dim)`` and
-            ``m2m``: ``(B, num_edges_m2m, hidden_dim)``.
+            Entries ``mesh``: ``(num_mesh_nodes, hidden_dim)`` and
+            ``m2m``: ``(num_edges_m2m, hidden_dim)``, without a batch
+            dimension.
         """
         return {
-            "mesh": self.expand_to_batch(
-                self.mesh_embedder(self.mesh_static_features), batch_size
-            ),  # (B, num_mesh_nodes, hidden_dim)
-            "m2m": self.expand_to_batch(
-                self.m2m_embedder(self.m2m_features), batch_size
-            ),  # (B, num_edges_m2m, hidden_dim)
+            "mesh": self.mesh_embedder(self.mesh_static_features),
+            "m2m": self.m2m_embedder(self.m2m_features),
         }

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cache static mesh and edge feature embeddings across autoregressive rollout steps for `GraphLAM`, hierarchical graph models and Graph-EFM (`GraphEFM`, `GraphEFMMultiScale`), through a shared `embed_static_features` hook (renames Graph-EFM's `embedd_graph`/`graph_emb` to `embed_static_features`/`static_embeddings`) [\#817](https://github.com/mllam/neural-lam/pull/817) @Sharkyii
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 

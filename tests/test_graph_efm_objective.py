@@ -28,12 +28,18 @@ class ObjectivePredictor(nn.Module):
         self.graphs = []
         self.embedding_calls = 0
 
-    def embedd_graph(self, batch_size):
+    def embed_static_features(self):
         self.embedding_calls += 1
         return {}
 
     def posterior_step(
-        self, prev, prev_prev, forcing, target, graph, compute_prior=True
+        self,
+        prev,
+        prev_prev,
+        forcing,
+        target,
+        static_embeddings=None,
+        compute_prior=True,
     ):
         self.states.append(prev.detach().clone())
         self.prior_flags.append(compute_prior)
@@ -51,8 +57,8 @@ class ObjectivePredictor(nn.Module):
             self.log_std.exp().expand_as(prev),
         )
 
-    def forward(self, prev, prev_prev, forcing, graph_emb=None):
-        self.graphs.append(graph_emb)
+    def forward(self, prev, prev_prev, forcing, static_embeddings=None):
+        self.graphs.append(static_embeddings)
         return self.mean + torch.randn_like(prev), self.log_std.exp().expand_as(
             prev
         )
@@ -110,7 +116,7 @@ def test_crps_matches_pairwise_fair_estimator(objective, members):
     torch.testing.assert_close(loss, -logs["elbo_likelihood"] + 0.7 * expected)
     assert not any(predictor.prior_flags)
     forecaster.sample_ensemble.assert_called_once_with(
-        init, forcing, target, members, graph_emb={}
+        init, forcing, target, members, static_embeddings={}
     )
     loss.backward()
     assert ensemble.grad.abs().sum() > 0

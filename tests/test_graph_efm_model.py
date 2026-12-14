@@ -208,8 +208,8 @@ def test_predictor_posterior_step_contract(graph_name):
     d_state = target_state.shape[-1]
     num_grid_nodes = predictor.num_grid_nodes
 
-    graph_emb = predictor.embedd_graph(2)
-    assert {"g2m", "m2g", "mesh"} <= set(graph_emb)
+    static_embeddings = predictor.embed_static_features()
+    assert {"g2m", "m2g", "mesh"} <= set(static_embeddings)
 
     pred_mean, pred_std = predictor(prev_state, prev_prev_state, forcing)
     assert pred_mean.shape == (2, num_grid_nodes, d_state)
@@ -221,7 +221,7 @@ def test_predictor_posterior_step_contract(graph_name):
         prev_prev_state,
         forcing,
         target_state,
-        graph_emb,
+        static_embeddings,
         compute_prior=True,
     )
     assert prior is not None
@@ -233,7 +233,7 @@ def test_predictor_posterior_step_contract(graph_name):
         prev_prev_state,
         forcing,
         target_state,
-        graph_emb,
+        static_embeddings,
         compute_prior=False,
     )
     assert prior is None
@@ -622,21 +622,75 @@ def test_forward_reuses_optional_graph_embedding(graph_name, monkeypatch):
     initial, forcing, _ = _example_batch(datastore, predictor, 2, 2)
     torch.manual_seed(9)
     expected, _ = predictor(initial[:, 1], initial[:, 0], forcing[:, 0])
-    embed = Mock(wraps=predictor.embedd_graph)
-    monkeypatch.setattr(predictor, "embedd_graph", embed)
-    graph_emb = predictor.embedd_graph(2)
+    embed = Mock(wraps=predictor.embed_static_features)
+    monkeypatch.setattr(predictor, "embed_static_features", embed)
+    static_embeddings = predictor.embed_static_features()
     torch.manual_seed(9)
     actual, _ = predictor(
-        initial[:, 1], initial[:, 0], forcing[:, 0], graph_emb=graph_emb
+        initial[:, 1],
+        initial[:, 0],
+        forcing[:, 0],
+        static_embeddings=static_embeddings,
     )
     torch.testing.assert_close(actual, expected)
     prediction, _ = predictor(
-        actual, initial[:, 1], forcing[:, 1], graph_emb=graph_emb
+        actual,
+        initial[:, 1],
+        forcing[:, 1],
+        static_embeddings=static_embeddings,
     )
     prediction.sum().backward()
-    embed.assert_called_once_with(2)
+    embed.assert_called_once_with()
     assert predictor.grid_prev_embedder[0].weight.grad is not None
     assert predictor.g2m_embedder[0].weight.grad is not None
+
+
+@pytest.mark.parametrize("graph_name", ["1level", "hierarchical"])
+def test_forecaster_rollout_embeds_static_features_once(
+    graph_name, monkeypatch
+):
+    """A forecaster rollout and an ensemble embed the static graph once,
+    via the shared ``embed_static_features`` hook, and match a rollout that
+    re-embeds the graph at every step."""
+    # Standard library
+    from unittest.mock import Mock
+
+    datastore, config = _datastore_and_config(graph_name)
+    predictor = _build_predictor(datastore, graph_name)
+    forecaster = GraphEFMForecaster(predictor, datastore, config=config)
+    init_states, forcing_features, target_states = _example_batch(
+        datastore, predictor, batch_size=2, pred_steps=3
+    )
+
+    # Reference: re-embed the graph at every step, as before caching
+    torch.manual_seed(3)
+    prev_prev_state, prev_state = init_states[:, 0], init_states[:, 1]
+    expected = []
+    for i in range(forcing_features.shape[1]):
+        pred_state, _ = predictor(
+            prev_state, prev_prev_state, forcing_features[:, i]
+        )
+        new_state = (
+            forecaster.boundary_mask * target_states[:, i]
+            + forecaster.interior_mask * pred_state
+        )
+        expected.append(new_state)
+        prev_prev_state, prev_state = prev_state, new_state
+    expected = torch.stack(expected, dim=1)
+
+    embed = Mock(wraps=predictor.embed_static_features)
+    monkeypatch.setattr(predictor, "embed_static_features", embed)
+
+    torch.manual_seed(3)
+    prediction, _ = forecaster(init_states, forcing_features, target_states)
+    torch.testing.assert_close(prediction, expected)
+    embed.assert_called_once_with()
+
+    embed.reset_mock()
+    forecaster.sample_ensemble(
+        init_states, forcing_features, target_states, num_members=3
+    )
+    embed.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
