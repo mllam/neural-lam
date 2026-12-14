@@ -40,8 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix output clamping with per-grid state statistics in either dimension order
-  @siddharth07-code
+- Fix output clamping with per-grid state statistics in either dimension order [\#942](https://github.com/mllam/neural-lam/pull/942) @siddharth07-code
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
