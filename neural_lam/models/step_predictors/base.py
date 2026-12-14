@@ -98,7 +98,7 @@ class StepPredictor(nn.Module, ABC):
 
         da_state_stats = datastore.get_standardization_dataarray(
             category="state"
-        )
+        ).transpose(..., "grid_index", "state_feature", missing_dims="ignore")
 
         self.register_buffer(
             "state_mean",
@@ -242,9 +242,26 @@ class StepPredictor(nn.Module, ABC):
                 The index of the feature this limit applies to, used to look up
                 the mean and std for normalization.
             """
-            return (x - self.state_mean[feature_idx]) / self.state_std[
-                feature_idx
+            return (x - self.state_mean[..., feature_idx]) / self.state_std[
+                ..., feature_idx
             ]
+
+        def stack_clamping_lims(limits: list[torch.Tensor]) -> torch.Tensor:
+            """Stack normalized bounds along the feature axis.
+
+            Parameters
+            ----------
+            limits : list of torch.Tensor
+                A scalar or a grid vector for each clamped feature.
+
+            Returns
+            -------
+            torch.Tensor
+                Bounds with shape (num_clamped_features,) or
+                (num_grid_nodes, num_clamped_features). An unused clamp
+                keeps its legacy one-dimensional empty buffer.
+            """
+            return torch.stack(limits, dim=-1) if limits else torch.tensor([])
 
         # Check which clamping functions to use for each feature
         sigmoid_lower_upper_idx = []
@@ -284,16 +301,16 @@ class StepPredictor(nn.Module, ABC):
                 )
 
         self.register_buffer(
-            "sigmoid_lower_lims", torch.tensor(sigmoid_lower_lims)
+            "sigmoid_lower_lims", stack_clamping_lims(sigmoid_lower_lims)
         )
         self.register_buffer(
-            "sigmoid_upper_lims", torch.tensor(sigmoid_upper_lims)
+            "sigmoid_upper_lims", stack_clamping_lims(sigmoid_upper_lims)
         )
         self.register_buffer(
-            "softplus_lower_lims", torch.tensor(softplus_lower_lims)
+            "softplus_lower_lims", stack_clamping_lims(softplus_lower_lims)
         )
         self.register_buffer(
-            "softplus_upper_lims", torch.tensor(softplus_upper_lims)
+            "softplus_upper_lims", stack_clamping_lims(softplus_upper_lims)
         )
 
         self.register_buffer(
