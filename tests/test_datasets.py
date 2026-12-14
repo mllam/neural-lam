@@ -163,6 +163,29 @@ def test_dataset_item_create_dataarray_from_tensor(datastore_name):
         )
 
 
+def test_create_dataarray_from_tensor_forcing():
+    datastore = DummyDatastore(n_timesteps=10)
+    dataset = WeatherDataset(
+        datastore=datastore,
+        split="train",
+        ar_steps=2,
+        num_past_forcing_steps=0,
+        num_future_forcing_steps=0,
+    )
+    _, _, forcing, _, target_times_arr = dataset[0]
+    target_times = np.array(target_times_arr, dtype="datetime64[ns]")
+
+    da_forcing = dataset.create_dataarray_from_tensor(
+        tensor=forcing, category="forcing", time=target_times
+    )
+
+    assert da_forcing.dims == ("time", "grid_index", "forcing_feature")
+    np.testing.assert_equal(
+        da_forcing.forcing_feature.values,
+        dataset.da_forcing.forcing_feature.values,
+    )
+
+
 @pytest.mark.parametrize("split", ["train", "val", "test"])
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
 def test_single_batch(datastore_name, split):
