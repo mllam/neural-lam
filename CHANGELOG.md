@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix `WeatherDataset.create_dataarray_from_tensor` raising `AttributeError` when `category="forcing"` by looking up `f"{category}_feature"` instead of hardcoding `state_feature`
+- Fix `WeatherDataset.create_dataarray_from_tensor` raising `AttributeError` when `category="forcing"` by looking up `f"{category}_feature"` instead of hardcoding `state_feature` [\#944](https://github.com/mllam/neural-lam/pull/944) @Aadrit555
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
