@@ -164,8 +164,9 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         compute_kl = self.kl_beta > 0
 
         # The graph embedding depends only on static features, so it is
-        # constant across the rollout and computed once here.
-        graph_emb = predictor.embedd_graph(init_states.shape[0])
+        # constant across the rollout and computed once here. It is shared
+        # with the CRPS prior trajectories below.
+        static_embeddings = predictor.embed_static_features()
 
         likelihood_terms = []
         kl_terms = []
@@ -182,7 +183,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
                     prev_prev_state,
                     forcing,
                     target_state,
-                    graph_emb,
+                    static_embeddings=static_embeddings,
                     compute_prior=compute_kl,
                 )
             )
@@ -243,7 +244,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
                 forcing_features,
                 target_states,
                 self.crps_members,
-                graph_emb=graph_emb,
+                static_embeddings=static_embeddings,
             )
             entry_crps = metrics.crps_ens_fair(
                 ensemble,
@@ -263,7 +264,7 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         forcing_features: torch.Tensor,
         boundary_states: torch.Tensor,
         num_members: int,
-        graph_emb: dict[str, Any] | None = None,
+        static_embeddings: dict[str, Any] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Sample independent prior trajectories using one graph embedding.
 
@@ -277,9 +278,10 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
             Shape (B, pred_steps, num_grid_nodes, num_state_vars). Boundaries.
         num_members : int
             Number of independent prior trajectories, at least one.
-        graph_emb : dict[str, Any] or None, optional
-            Static graph embeddings shared with the variational rollout.
-            Computed once for all trajectories when omitted.
+        static_embeddings : dict[str, Any] or None, optional
+            Output of the predictor's ``embed_static_features``, e.g. shared
+            with the variational rollout. Computed once for all trajectories
+            when omitted.
 
         Returns
         -------
@@ -293,17 +295,18 @@ class GraphEFMForecaster(BaseProbabilisticARForecaster):
         ValueError
             If num_members is less than one.
         """
-        if graph_emb is None and num_members > 0:
-            graph_emb = self.predictor.embedd_graph(init_states.shape[0])
+        if static_embeddings is None and num_members > 0:
+            static_embeddings = self.predictor.embed_static_features()
         return self._sample_ensemble(
             num_members,
             partial(
                 unroll_forecast,
-                partial(self.predictor, graph_emb=graph_emb),
+                self.predictor,
                 init_states,
                 forcing_features,
                 boundary_states,
                 self.boundary_mask,
                 self.interior_mask,
+                static_embeddings=static_embeddings,
             ),
         )
