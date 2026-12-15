@@ -724,6 +724,55 @@ def test_step_predictor_clamps_with_state_statistics(
     )
 
 
+@pytest.mark.parametrize("layout", ["grid-first", "feature-first"])
+def test_step_predictor_clamps_zero_variance_grid_cells(monkeypatch, layout):
+    """Use the batch normalization scale for zero and sub-epsilon std."""
+    datastore = NoStaticDummyDatastore(n_grid_points=4)
+    datastore.ds = datastore.ds.isel(state_feature=slice(3))
+    lower, upper, both = datastore.get_vars_names("state")
+    eps = torch.finfo(torch.float32).eps
+    mean = torch.tensor([[0.0, 2.0, 1.0]]).expand(4, -1)
+    std = torch.tensor(
+        [[0.0, 2.0, 1.0], [0.5, 0.0, 2.0], [2.0, 1.0, 0.0], [eps / 2] * 3]
+    )
+    expected_std = torch.tensor(
+        [[eps, 2.0, 1.0], [0.5, eps, 2.0], [2.0, 1.0, eps], [eps] * 3]
+    )
+    dims = ("grid_index", "state_feature")
+    stats = xr.Dataset(
+        {"state_mean": (dims, mean.numpy()), "state_std": (dims, std.numpy())},
+        coords={"state_feature": [lower, upper, both]},
+    )
+    if layout == "feature-first":
+        stats = stats.transpose("state_feature", "grid_index")
+    monkeypatch.setattr(
+        datastore, "get_standardization_dataarray", lambda category: stats
+    )
+    predictor = MockStepPredictor(
+        datastore,
+        output_clamping_lower={lower: 0.0, both: 0.0},
+        output_clamping_upper={upper: 2.0, both: 2.0},
+    )
+    predictor.prepare_clamping_params(datastore)
+
+    for actual, expected in (
+        (predictor.softplus_lower_lims, torch.zeros(4, 1)),
+        (predictor.softplus_upper_lims, torch.zeros(4, 1)),
+        (predictor.sigmoid_lower_lims, -1 / expected_std[:, 2:]),
+        (predictor.sigmoid_upper_lims, 1 / expected_std[:, 2:]),
+    ):
+        assert torch.isfinite(actual).all()
+        torch.testing.assert_close(actual, expected)
+
+    prev_state = torch.tensor([1.0, -1.0, 0.0]).expand(2, 4, -1)
+    delta = torch.tensor([-100.0, 100.0]).view(2, 1, 1).expand_as(prev_state)
+    prediction = predictor.get_clamped_new_state(delta, prev_state)
+    assert torch.isfinite(prediction).all()
+    physical = prediction * expected_std + mean
+    torch.testing.assert_close(physical[0, :, [0, 2]], torch.zeros(4, 2))
+    torch.testing.assert_close(physical[1, :, [1, 2]], torch.full((4, 2), 2.0))
+
+
 def test_step_predictor_loads_legacy_per_feature_clamping_buffers():
     """Strictly load clamping buffers from a legacy per-feature checkpoint."""
     datastore = NoStaticDummyDatastore(n_grid_points=4)

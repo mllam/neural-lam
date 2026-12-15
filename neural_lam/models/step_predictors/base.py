@@ -242,9 +242,12 @@ class StepPredictor(nn.Module, ABC):
                 The index of the feature this limit applies to, used to look up
                 the mean and std for normalization.
             """
-            return (x - self.state_mean[..., feature_idx]) / self.state_std[
-                ..., feature_idx
-            ]
+            # Match the float32 epsilon floor used for batch normalization.
+            std = torch.clamp(
+                self.state_std[..., feature_idx],
+                min=torch.finfo(torch.float32).eps,
+            )
+            return (x - self.state_mean[..., feature_idx]) / std
 
         def stack_clamping_lims(limits: list[torch.Tensor]) -> torch.Tensor:
             """Stack normalized bounds along the feature axis.
