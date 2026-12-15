@@ -356,7 +356,6 @@ def load_forecasting_module_from_checkpoint(
     ckpt = torch.load(ckpt_path, weights_only=False)
     args = ckpt["hyper_parameters"]["args"]
     predictor_class = MODELS[args.model]
-    is_graph_efm = issubclass(predictor_class, (GraphEFM, GraphEFMMultiScale))
     predictor = build_predictor(predictor_class, args, config, datastore)
     forecaster, module_class, _ = build_forecaster(
         args, config, datastore, predictor
@@ -364,10 +363,10 @@ def load_forecasting_module_from_checkpoint(
     return module_class.load_from_checkpoint(
         ckpt_path,
         forecaster=forecaster,
+        config=config,
         datastore=datastore,
         datastore_boundary=datastore_boundary,
         weights_only=False,
-        **({"config": config} if is_graph_efm else {}),
     )
 
 

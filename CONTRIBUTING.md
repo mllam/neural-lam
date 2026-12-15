@@ -25,6 +25,7 @@ A few things that help keep it that way:
 
 ## Getting started
 
+
 1. **Open or find an issue.** Before writing code, open a
    [GitHub issue](https://github.com/mllam/neural-lam/issues) describing what
    you plan to do. If an issue already exists, comment so others know you are
