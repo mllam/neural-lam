@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Skip building Graph-EFM mesh-to-mesh embedders when no active layer uses them, which crashed DDP training without unused-parameter search; pre-fix checkpoints still load, including with `--restore_opt` [\#929](https://github.com/mllam/neural-lam/issues/929) @shibadityadeb
+- Skip building Graph-EFM mesh-to-mesh embedders when no active layer uses them, which crashed DDP training without unused-parameter search; pre-fix checkpoints still load, including with `--restore_opt` [\#938](https://github.com/mllam/neural-lam/pull/938) @shibadityadeb
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
