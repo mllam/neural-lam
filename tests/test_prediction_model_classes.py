@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 import pytorch_lightning as pl
 import torch
+import xarray as xr
 
 # First-party
 from neural_lam import config as nlconfig
@@ -604,3 +605,192 @@ def test_step_predictor_invalid_clamping_limits(lower, upper):
 
     with pytest.raises(ValueError, match="must be smaller than upper"):
         predictor.prepare_clamping_params(datastore)
+
+
+@pytest.mark.parametrize(
+    "layout", ["per-feature", "grid-first", "feature-first"]
+)
+@pytest.mark.parametrize("mode", ["lower", "upper", "two-sided", "none"])
+@pytest.mark.parametrize(
+    "num_grid_nodes,num_state_vars,clamped_idx",
+    [(4, 3, [0, 2]), (4, 4, [0, 2]), (4, 1, [0]), (1, 3, [0, 2])],
+    ids=["rectangular", "square", "one-feature", "one-grid-point"],
+)
+def test_step_predictor_clamps_with_state_statistics(
+    monkeypatch, layout, mode, num_grid_nodes, num_state_vars, clamped_idx
+):
+    """Normalize each physical bound with the statistics for its grid cell."""
+    datastore = NoStaticDummyDatastore(n_grid_points=num_grid_nodes)
+    datastore.ds = datastore.ds.isel(state_feature=slice(num_state_vars))
+    feature_names = datastore.get_vars_names("state")
+    feature = torch.arange(num_state_vars, dtype=torch.float32)
+    grid = torch.arange(num_grid_nodes, dtype=torch.float32).unsqueeze(-1)
+    mean = 2 * feature + 3
+    std = feature + 1
+    dims = ("state_feature",)
+    if layout != "per-feature":
+        mean = mean + 3 * grid
+        std = std + 2 * grid
+        dims = ("grid_index", "state_feature")
+    stats = xr.Dataset(
+        {
+            "state_mean": (dims, mean.numpy()),
+            "state_std": (dims, std.numpy()),
+        },
+        coords={"state_feature": feature_names},
+    )
+    if layout == "feature-first":
+        stats = stats.transpose("state_feature", "grid_index")
+    monkeypatch.setattr(
+        datastore, "get_standardization_dataarray", lambda category: stats
+    )
+
+    physical_midpoint = 40 + 10 * feature
+    physical_lower = physical_midpoint - 5
+    physical_upper = physical_midpoint + 5
+    has_lower = mode in ("lower", "two-sided")
+    has_upper = mode in ("upper", "two-sided")
+    # Reverse config order to check that bound columns follow state order.
+    configured_lower = (
+        {
+            feature_names[i]: physical_lower[i].item()
+            for i in reversed(clamped_idx)
+        }
+        if has_lower
+        else {}
+    )
+    configured_upper = (
+        {
+            feature_names[i]: physical_upper[i].item()
+            for i in reversed(clamped_idx)
+        }
+        if has_upper
+        else {}
+    )
+    predictor = MockStepPredictor(
+        datastore,
+        output_clamping_lower=configured_lower,
+        output_clamping_upper=configured_upper,
+    )
+    predictor.prepare_clamping_params(datastore)
+
+    torch.testing.assert_close(predictor.state_mean, mean)
+    torch.testing.assert_close(predictor.state_std, std)
+    for actual, physical, active in (
+        (predictor.sigmoid_lower_lims, physical_lower, mode == "two-sided"),
+        (predictor.sigmoid_upper_lims, physical_upper, mode == "two-sided"),
+        (predictor.softplus_lower_lims, physical_lower, mode == "lower"),
+        (predictor.softplus_upper_lims, physical_upper, mode == "upper"),
+    ):
+        expected = ((physical - mean) / std)[..., clamped_idx]
+        torch.testing.assert_close(
+            actual, expected if active else torch.empty(0)
+        )
+
+    prev_state = ((physical_midpoint - mean) / std).expand(
+        2, num_grid_nodes, num_state_vars
+    )
+    torch.testing.assert_close(
+        predictor.get_clamped_new_state(
+            torch.zeros_like(prev_state), prev_state
+        ),
+        prev_state,
+    )
+    delta = torch.stack(
+        (
+            torch.full_like(prev_state[0], -100),
+            torch.full_like(prev_state[1], 100),
+        )
+    )
+    updated = predictor.get_clamped_new_state(delta, prev_state)
+    physical = updated * std + mean
+    if has_lower:
+        torch.testing.assert_close(
+            physical[0, :, clamped_idx],
+            physical_lower[clamped_idx].expand(num_grid_nodes, -1),
+        )
+    if has_upper:
+        torch.testing.assert_close(
+            physical[1, :, clamped_idx],
+            physical_upper[clamped_idx].expand(num_grid_nodes, -1),
+        )
+    unclamped_idx = (
+        sorted(set(range(num_state_vars)) - set(clamped_idx))
+        if mode != "none"
+        else list(range(num_state_vars))
+    )
+    torch.testing.assert_close(
+        updated[..., unclamped_idx], (prev_state + delta)[..., unclamped_idx]
+    )
+
+
+@pytest.mark.parametrize("layout", ["grid-first", "feature-first"])
+def test_step_predictor_clamps_zero_variance_grid_cells(monkeypatch, layout):
+    """Use the batch normalization scale for zero and sub-epsilon std."""
+    datastore = NoStaticDummyDatastore(n_grid_points=4)
+    datastore.ds = datastore.ds.isel(state_feature=slice(3))
+    lower, upper, both = datastore.get_vars_names("state")
+    eps = torch.finfo(torch.float32).eps
+    mean = torch.tensor([[0.0, 2.0, 1.0]]).expand(4, -1)
+    std = torch.tensor(
+        [[0.0, 2.0, 1.0], [0.5, 0.0, 2.0], [2.0, 1.0, 0.0], [eps / 2] * 3]
+    )
+    expected_std = torch.tensor(
+        [[eps, 2.0, 1.0], [0.5, eps, 2.0], [2.0, 1.0, eps], [eps] * 3]
+    )
+    dims = ("grid_index", "state_feature")
+    stats = xr.Dataset(
+        {"state_mean": (dims, mean.numpy()), "state_std": (dims, std.numpy())},
+        coords={"state_feature": [lower, upper, both]},
+    )
+    if layout == "feature-first":
+        stats = stats.transpose("state_feature", "grid_index")
+    monkeypatch.setattr(
+        datastore, "get_standardization_dataarray", lambda category: stats
+    )
+    predictor = MockStepPredictor(
+        datastore,
+        output_clamping_lower={lower: 0.0, both: 0.0},
+        output_clamping_upper={upper: 2.0, both: 2.0},
+    )
+    predictor.prepare_clamping_params(datastore)
+
+    for actual, expected in (
+        (predictor.softplus_lower_lims, torch.zeros(4, 1)),
+        (predictor.softplus_upper_lims, torch.zeros(4, 1)),
+        (predictor.sigmoid_lower_lims, -1 / expected_std[:, 2:]),
+        (predictor.sigmoid_upper_lims, 1 / expected_std[:, 2:]),
+    ):
+        assert torch.isfinite(actual).all()
+        torch.testing.assert_close(actual, expected)
+
+    prev_state = torch.tensor([1.0, -1.0, 0.0]).expand(2, 4, -1)
+    delta = torch.tensor([-100.0, 100.0]).view(2, 1, 1).expand_as(prev_state)
+    prediction = predictor.get_clamped_new_state(delta, prev_state)
+    assert torch.isfinite(prediction).all()
+    physical = prediction * expected_std + mean
+    torch.testing.assert_close(physical[0, :, [0, 2]], torch.zeros(4, 2))
+    torch.testing.assert_close(physical[1, :, [1, 2]], torch.full((4, 2), 2.0))
+
+
+def test_step_predictor_loads_legacy_per_feature_clamping_buffers():
+    """Strictly load clamping buffers from a legacy per-feature checkpoint."""
+    datastore = NoStaticDummyDatastore(n_grid_points=4)
+    first, second, third = datastore.get_vars_names("state")[:3]
+    predictor = MockStepPredictor(
+        datastore,
+        output_clamping_lower={first: 4.0, second: -3.0},
+        output_clamping_upper={first: 8.0, third: 5.0},
+    )
+    predictor.prepare_clamping_params(datastore)
+    legacy_state_dict = {
+        "sigmoid_lower_lims": torch.tensor([3.0]),
+        "sigmoid_upper_lims": torch.tensor([7.0]),
+        "softplus_lower_lims": torch.tensor([-4.0]),
+        "softplus_upper_lims": torch.tensor([4.0]),
+        "clamp_lower_upper_idx": torch.tensor([0]),
+        "clamp_lower_idx": torch.tensor([1]),
+        "clamp_upper_idx": torch.tensor([2]),
+    }
+    torch.testing.assert_close(predictor.state_dict(), legacy_state_dict)
+    predictor.load_state_dict(legacy_state_dict, strict=True)
