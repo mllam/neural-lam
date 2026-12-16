@@ -269,6 +269,35 @@ def test_checkpoint_loader_restores_gnn_type_kwargs(config):
     assert captured_kwargs["mesh_down_gnn_type"] == "InteractionNet"
 
 
+def test_checkpoint_loader_passes_config_for_deterministic_legacy_ckpt(
+    config,
+):
+    """Non-Graph-EFM checkpoints without saved config still receive config."""
+    args = make_args(model="graph_lam", graph="1level")
+    predictor_class, _ = capturing_predictor()
+    loaded_module = MagicMock()
+
+    with (
+        patch(
+            "neural_lam.train_model.torch.load",
+            return_value={"hyper_parameters": {"args": args}},
+        ),
+        patch("neural_lam.train_model.MODELS", {"graph_lam": predictor_class}),
+        patch("neural_lam.train_model.DeterministicARForecaster"),
+        patch(
+            "neural_lam.train_model.DeterministicForecastingModule"
+            ".load_from_checkpoint",
+            return_value=loaded_module,
+        ) as mock_load,
+    ):
+        result = load_forecasting_module_from_checkpoint(
+            "model.ckpt", config, MagicMock()
+        )
+
+    assert result is loaded_module
+    assert mock_load.call_args.kwargs["config"] is config
+
+
 def test_build_predictor_omits_hierarchical_gnn_kwargs_for_graph_lam(config):
     """GraphLAM must not receive hierarchical-only GNN constructor kwargs."""
     args = make_args(
