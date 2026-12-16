@@ -430,6 +430,7 @@ def test_pretrained_checkpoint_uses_lightning_loader(config):
     assert call_kwargs["pretrained_components"] == [component]
     assert call_kwargs["strict"] is True
     assert call_kwargs["map_location"] == "cpu"
+    assert call_kwargs["weights_only"] is False
     assert call_kwargs["allow_missing_compatibility_metadata"] is True
     assert call_kwargs["allow_incompatible_pretrained_behavior"] is True
     assert call_kwargs["target_args"].model == "graph_lam"
@@ -441,6 +442,7 @@ def test_pretrained_checkpoint_uses_lightning_loader(config):
     trainer.fit.assert_called_once()
     assert trainer.fit.call_args.kwargs["model"] is loaded_model
     assert trainer.fit.call_args.kwargs["ckpt_path"] is None
+    assert trainer.fit.call_args.kwargs["weights_only"] is False
 
 
 def test_pretrained_checkpoint_rejects_unsupported_predictor(config):
@@ -480,8 +482,9 @@ def test_pretrained_checkpoint_rejects_unsupported_predictor(config):
             )
 
 
-def test_load_keeps_standard_lightning_resume_path(config):
-    """Keep normal resume delegated to ``Trainer.fit(ckpt_path=...)``."""
+@pytest.mark.parametrize("eval_mode", [False, True])
+def test_load_keeps_standard_lightning_resume_path(config, eval_mode):
+    """Use the appropriate Trainer checkpoint path with scoped trust."""
 
     class TrainablePredictor:
         """Minimal trainable predictor accepted by the fit setup."""
@@ -521,19 +524,17 @@ def test_load_keeps_standard_lightning_resume_path(config):
         patch("neural_lam.train_model.utils.init_training_logger_metrics"),
     ):
         module_class.return_value = model
-        getattr(main, "__wrapped__", main)(
-            [
-                "--config_path",
-                "dummy.yaml",
-                "--load",
-                "transferred.ckpt",
-            ]
-        )
+        args = ["--config_path", "dummy.yaml", "--load", "transferred.ckpt"]
+        if eval_mode:
+            args.extend(["--eval", "test"])
+        getattr(main, "__wrapped__", main)(args)
 
     module_class.load_from_checkpoint.assert_not_called()
-    trainer.fit.assert_called_once()
-    assert trainer.fit.call_args.kwargs["model"] is model
-    assert trainer.fit.call_args.kwargs["ckpt_path"] == "transferred.ckpt"
+    checkpoint_call = trainer.test if eval_mode else trainer.fit
+    checkpoint_call.assert_called_once()
+    assert checkpoint_call.call_args.kwargs["model"] is model
+    assert checkpoint_call.call_args.kwargs["ckpt_path"] == "transferred.ckpt"
+    assert checkpoint_call.call_args.kwargs["weights_only"] is False
 
 
 def test_checkpoint_loader_restores_gnn_type_kwargs(config):

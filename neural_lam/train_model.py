@@ -385,9 +385,7 @@ def load_forecasting_module_from_checkpoint(
     forecaster, module_class, _ = build_forecaster(
         args, config, datastore, predictor
     )
-    checkpoint_loader = cast(
-        "Any", module_class.load_from_checkpoint
-    )
+    checkpoint_loader = cast("Any", module_class.load_from_checkpoint)
     return _load_trusted_checkpoint(
         checkpoint_loader,
         ckpt_path,
@@ -1039,27 +1037,27 @@ def fit(
     }:
         forecaster.double()
 
-    model = module_class(
-        forecaster=forecaster,
-        config=config,
-        datastore=datastore,
-        datastore_boundary=datastore_boundary,
-        lr=train_config.lr,
-        restore_opt=train_config.restore_opt,
-        n_example_pred=train_config.n_example_pred,
-        create_gif=train_config.create_gif,
-        val_steps_to_log=train_config.val_steps_to_log,
-        train_steps_to_log=train_config.train_steps_to_log,
-        metrics_watch=train_config.metrics_watch,
-        var_leads_metrics_watch=train_config.var_leads_metrics_watch,
-        args=hparams,
+    module_init_kwargs: dict[str, Any] = {
+        "forecaster": forecaster,
+        "config": config,
+        "datastore": datastore,
+        "datastore_boundary": datastore_boundary,
+        "lr": train_config.lr,
+        "restore_opt": train_config.restore_opt,
+        "n_example_pred": train_config.n_example_pred,
+        "create_gif": train_config.create_gif,
+        "val_steps_to_log": train_config.val_steps_to_log,
+        "train_steps_to_log": train_config.train_steps_to_log,
+        "metrics_watch": train_config.metrics_watch,
+        "var_leads_metrics_watch": train_config.var_leads_metrics_watch,
+        "args": hparams,
         **module_kwargs,
-    )
+    }
     if train_config.pretrained_checkpoint is not None:
         checkpoint_loader = cast(
             "Any", DeterministicForecastingModule.load_from_checkpoint
         )
-        transfer_module_kwargs = dict(module_kwargs)
+        transfer_module_kwargs = dict(module_init_kwargs)
         transfer_module_kwargs["target_args"] = transfer_module_kwargs.pop(
             "args"
         )
@@ -1078,7 +1076,7 @@ def fit(
             **transfer_module_kwargs,
         )
     else:
-        model = DeterministicForecastingModule(**module_kwargs)
+        model = module_class(**module_init_kwargs)
 
     if train_config.freeze_components:
         model.freeze_components(train_config.freeze_components)
@@ -1110,6 +1108,7 @@ def fit(
         )
 
     run_dir = os.path.join(logging_config.runs_root, run_name)
+    os.makedirs(run_dir, exist_ok=True)
 
     training_logger = utils.setup_training_logger(
         datastore=datastore, args=hparams, run_name=run_name, run_dir=run_dir

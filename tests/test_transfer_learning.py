@@ -2,6 +2,7 @@
 
 # Standard library
 from argparse import Namespace
+from contextlib import nullcontext
 from pathlib import Path
 
 # Third-party
@@ -12,6 +13,7 @@ from lightning_fabric.plugins.precision import DoublePrecision
 from torch.utils.data import DataLoader
 
 # First-party
+from neural_lam import api
 from neural_lam import config as nlconfig
 from neural_lam.create_graph import create_graph_from_datastore
 from neural_lam.models import (
@@ -1064,7 +1066,7 @@ def test_transferred_checkpoint_resumes_training_state(
     eval_trainer = pl.Trainer(
         default_root_dir=tmp_path / "eval_run",
         accelerator="cpu",
-        logger=False,
+        logger=pl.loggers.CSVLogger(save_dir=tmp_path / "eval_run"),
         enable_checkpointing=False,
     )
     eval_trainer.test(
@@ -1075,39 +1077,147 @@ def test_transferred_checkpoint_resumes_training_state(
     )
 
 
-def test_selective_loading_reuses_legacy_namespace_migration(
+@pytest.mark.requires_training
+def test_api_transfer_resume_and_evaluate(
     different_feature_datastores, tmp_path
 ):
-    """Apply existing flat-key migration before selecting a component."""
+    """Exercise the production fit path with a saved GraphLAM checkpoint."""
     source_datastore, target_datastore = different_feature_datastores
-    source, _ = build_module(source_datastore)
+    _, source_config = build_module(source_datastore)
+    _, target_config = build_module(target_datastore)
+    shared_options = {
+        "model": "graph_lam",
+        "graph": "1level",
+        "hidden_dim": 4,
+        "hidden_layers": 1,
+        "processor_layers": 1,
+        "batch_size": 2,
+        "num_workers": 0,
+        "ar_steps_train": 1,
+        "ar_steps_eval": 1,
+        "val_steps_to_log": [1],
+        "num_sanity_val_steps": 0,
+        "runs_root": str(tmp_path / "runs"),
+    }
+    source_run = api.train(
+        datastore=source_datastore,
+        config=source_config,
+        epochs=1,
+        logger_run_name="source",
+        **shared_options,
+    )
+    assert source_run.checkpoint_path is not None
+    selected_path = "forecaster.predictor.processor"
+    transferred_run = api.train(
+        datastore=target_datastore,
+        config=target_config,
+        epochs=1,
+        logger_run_name="transfer",
+        pretrained_checkpoint=str(source_run.checkpoint_path),
+        pretrained_components=[selected_path],
+        freeze_components=[selected_path],
+        **shared_options,
+    )
+    assert transferred_run.checkpoint_path is not None
+    source_state = torch.load(source_run.checkpoint_path, weights_only=False)[
+        "state_dict"
+    ]
+    transfer_state = torch.load(
+        transferred_run.checkpoint_path, weights_only=False
+    )["state_dict"]
+    processor_keys = [
+        key for key in source_state if key.startswith(f"{selected_path}.")
+    ]
+    assert processor_keys
+    assert all(
+        torch.equal(source_state[key], transfer_state[key])
+        for key in processor_keys
+    )
+
+    resumed_run = api.train(
+        datastore=target_datastore,
+        config=target_config,
+        epochs=2,
+        logger_run_name="resume",
+        load=str(transferred_run.checkpoint_path),
+        restore_opt=True,
+        freeze_components=[selected_path],
+        **shared_options,
+    )
+    assert resumed_run.checkpoint_path is not None
+    resumed_checkpoint = torch.load(
+        resumed_run.checkpoint_path, weights_only=False
+    )
+    assert resumed_checkpoint["epoch"] == 1
+    assert all(
+        torch.equal(source_state[key], resumed_checkpoint["state_dict"][key])
+        for key in processor_keys
+    )
+    eval_run = api.evaluate(
+        datastore=target_datastore,
+        config=target_config,
+        load=str(resumed_run.checkpoint_path),
+        n_example_pred=0,
+        logger_run_name="evaluate",
+        **{
+            key: value
+            for key, value in shared_options.items()
+            if key not in {"ar_steps_train", "num_sanity_val_steps"}
+        },
+    )
+    assert eval_run.rmse_plot.exists()
+
+
+@pytest.mark.parametrize("missing_metadata", [False, True])
+def test_selective_loading_reuses_legacy_namespace_migration(
+    different_feature_datastores, tmp_path, missing_metadata
+):
+    """Transfer from flat-key checkpoints, including pre-metadata versions."""
+    source_datastore, target_datastore = different_feature_datastores
+    source, _ = build_module(
+        source_datastore, args=Namespace(model="graph_lam")
+    )
     target, target_config = build_module(target_datastore)
     checkpoint_path = tmp_path / "legacy.ckpt"
     save_lightning_checkpoint(source, checkpoint_path)
 
     checkpoint = torch.load(checkpoint_path, weights_only=False)
-    processor_prefix = "forecaster.predictor.processor."
-    processor_state = {
-        key.removeprefix("forecaster.predictor."): value
-        for key, value in list(checkpoint["state_dict"].items())
-        if key.startswith(processor_prefix)
+    checkpoint["state_dict"] = {
+        key.removeprefix("forecaster.predictor.").replace(
+            "encoding_grid_mlp", "g2m_gnn.grid_mlp"
+        )
+        if key.startswith("forecaster.predictor.")
+        else key: value
+        for key, value in checkpoint["state_dict"].items()
     }
-    for key in list(checkpoint["state_dict"]):
-        if key.startswith(processor_prefix):
-            del checkpoint["state_dict"][key]
-    checkpoint["state_dict"].update(processor_state)
+    if missing_metadata:
+        del checkpoint["neural_lam_pretrained_compatibility"]
     torch.save(checkpoint, checkpoint_path)
 
-    loaded = load_selected_components(
-        checkpoint_path,
-        target,
-        target_config,
-        target_datastore,
-        components=("forecaster.predictor.processor",),
+    warning = (
+        pytest.warns(UserWarning, match="caller is responsible")
+        if missing_metadata
+        else nullcontext()
     )
+    with warning:
+        loaded = load_selected_components(
+            checkpoint_path,
+            target,
+            target_config,
+            target_datastore,
+            components=(
+                "forecaster.predictor.processor",
+                "forecaster.predictor.encoding_grid_mlp",
+            ),
+            allow_missing_compatibility_metadata=missing_metadata,
+        )
     assert_state_equal(
         loaded.forecaster.predictor.processor.state_dict(),
         source.forecaster.predictor.processor.state_dict(),
+    )
+    assert_state_equal(
+        loaded.forecaster.predictor.encoding_grid_mlp.state_dict(),
+        source.forecaster.predictor.encoding_grid_mlp.state_dict(),
     )
 
 
