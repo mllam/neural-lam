@@ -992,7 +992,9 @@ def test_transferred_checkpoint_resumes_training_state(
     """Resume optimizer and loop state after a transferred model is saved."""
     source_datastore, target_datastore = different_feature_datastores
     source, _ = build_module(source_datastore)
-    target, target_config = build_module(target_datastore)
+    target, target_config = build_module(
+        target_datastore, args=Namespace(model="graph_lam")
+    )
     source_checkpoint = tmp_path / "source_training.ckpt"
     save_lightning_checkpoint(source, source_checkpoint)
     transferred = load_selected_components(
@@ -1049,6 +1051,7 @@ def test_transferred_checkpoint_resumes_training_state(
         resumed,
         train_dataloaders=train_loader,
         ckpt_path=transferred_checkpoint,
+        weights_only=False,
     )
     assert resume_trainer.global_step == 2
     resumed_optimizer_state = resume_trainer.optimizers[0].state_dict()["state"]
@@ -1057,6 +1060,19 @@ def test_transferred_checkpoint_resumes_training_state(
     ]
     assert optimizer_steps
     assert min(optimizer_steps) == 2
+
+    eval_trainer = pl.Trainer(
+        default_root_dir=tmp_path / "eval_run",
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+    )
+    eval_trainer.test(
+        model=resumed,
+        dataloaders=train_loader,
+        ckpt_path=transferred_checkpoint,
+        weights_only=False,
+    )
 
 
 def test_selective_loading_reuses_legacy_namespace_migration(

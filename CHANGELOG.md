@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require PyTorch Lightning 2.6.0 or newer and explicitly enable full loading
+  only on trusted checkpoint calls, including training resume and evaluation
+  [\#856](https://github.com/mllam/neural-lam/pull/856) @Karvy-Singh
+
 - Rename the `InteractionNet` and `PropagationNet` parameter `input_dim` to
   `feature_dim` to reflect that it defines both input and output representation
   widths [\#864](https://github.com/mllam/neural-lam/pull/864) @Karvy-Singh

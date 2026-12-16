@@ -2,7 +2,6 @@
 
 # Standard library
 import dataclasses
-import inspect
 import json
 import os
 import random
@@ -98,19 +97,14 @@ class Run:
 
 
 def _checkpoint_loading_kwargs() -> dict[str, bool]:
-    """Return checkpoint-loading options supported by this Lightning version.
+    """Return options for loading a trusted checkpoint.
 
     Returns
     -------
     dict of str to bool
-        ``weights_only=False`` when Lightning exposes that loader argument,
-        otherwise an empty mapping so the trusted-loader wrapper can use the
-        PyTorch compatibility setting.
+        ``weights_only=False`` to permit trusted checkpoint metadata.
     """
-    parameters = inspect.signature(
-        DeterministicForecastingModule.load_from_checkpoint
-    ).parameters
-    return {"weights_only": False} if "weights_only" in parameters else {}
+    return {"weights_only": False}
 
 
 def _load_trusted_checkpoint(
@@ -118,29 +112,14 @@ def _load_trusted_checkpoint(
     checkpoint_path: str | Path,
     **kwargs: Any,
 ) -> Any:
-    """Load a trusted checkpoint across supported Lightning versions.
+    """Load a trusted checkpoint with full metadata enabled for this call."""
+    return checkpoint_loader(
+        checkpoint_path,
+        **_checkpoint_loading_kwargs(),
+        **kwargs,
+    )
 
-    Lightning versions without a ``weights_only`` argument rely on PyTorch's
-    process setting to preserve full checkpoint loading on PyTorch 2.6+.
-    """
-    loading_kwargs = _checkpoint_loading_kwargs()
-    if loading_kwargs:
-        return checkpoint_loader(
-            checkpoint_path,
-            **loading_kwargs,
-            **kwargs,
-        )
 
-    variable = "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"
-    previous_value = os.environ.get(variable)
-    os.environ[variable] = "1"
-    try:
-        return checkpoint_loader(checkpoint_path, **kwargs)
-    finally:
-        if previous_value is None:
-            os.environ.pop(variable, None)
-        else:
-            os.environ[variable] = previous_value
 def build_graph_efm_predictor(
     predictor_class: type,
     args: Namespace,
@@ -407,16 +386,14 @@ def load_forecasting_module_from_checkpoint(
         args, config, datastore, predictor
     )
     checkpoint_loader = cast(
-        "Any", DeterministicForecastingModule.load_from_checkpoint
+        "Any", module_class.load_from_checkpoint
     )
     return _load_trusted_checkpoint(
         checkpoint_loader,
-    return module_class.load_from_checkpoint(
         ckpt_path,
         forecaster=forecaster,
         datastore=datastore,
         datastore_boundary=datastore_boundary,
-        weights_only=False,
         **({"config": config} if is_graph_efm else {}),
     )
 
@@ -1062,7 +1039,6 @@ def fit(
     }:
         forecaster.double()
 
-    module_kwargs: dict[str, Any] = dict(
     model = module_class(
         forecaster=forecaster,
         config=config,
@@ -1198,6 +1174,7 @@ def fit(
             model=model,
             datamodule=data_module,
             ckpt_path=train_config.load,
+            weights_only=False,
         )
         checkpoint_path = train_config.load
     else:
@@ -1205,6 +1182,7 @@ def fit(
             model=model,
             datamodule=data_module,
             ckpt_path=train_config.load,
+            weights_only=False,
         )
         checkpoint_path = (
             val_checkpoint.best_model_path or latest_checkpoint.best_model_path
