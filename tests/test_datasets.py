@@ -163,14 +163,20 @@ def test_dataset_item_create_dataarray_from_tensor(datastore_name):
         )
 
 
-def test_create_dataarray_from_tensor_forcing():
+@pytest.mark.parametrize(
+    "num_past_forcing_steps, num_future_forcing_steps",
+    [(0, 0), (1, 1)],
+)
+def test_create_dataarray_from_tensor_forcing(
+    num_past_forcing_steps, num_future_forcing_steps
+):
     datastore = DummyDatastore(n_timesteps=10)
     dataset = WeatherDataset(
         datastore=datastore,
         split="train",
         ar_steps=2,
-        num_past_forcing_steps=0,
-        num_future_forcing_steps=0,
+        num_past_forcing_steps=num_past_forcing_steps,
+        num_future_forcing_steps=num_future_forcing_steps,
     )
     _, _, forcing, _, target_times_arr = dataset[0]
     target_times = np.array(target_times_arr, dtype="datetime64[ns]")
@@ -180,9 +186,10 @@ def test_create_dataarray_from_tensor_forcing():
     )
 
     assert da_forcing.dims == ("time", "grid_index", "forcing_feature")
-    np.testing.assert_equal(
-        da_forcing.forcing_feature.values,
-        dataset.da_forcing.forcing_feature.values,
+    window_size = num_past_forcing_steps + num_future_forcing_steps + 1
+    assert (
+        da_forcing.forcing_feature.size
+        == dataset.da_forcing.forcing_feature.size * window_size
     )
 
 
