@@ -539,7 +539,7 @@ def build_parser() -> ArgumentParser:
         "--prior_dist",
         choices=["isotropic", "diagonal"],
         default=ModelConfig.prior_dist,
-        help="Prior covariance",
+        help="Prior covariance (only used with --learn_prior)",
     )
     for name, arg_type in (
         ("kl_beta", float),

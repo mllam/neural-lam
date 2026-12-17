@@ -303,6 +303,7 @@ class ModelConfig:
         Learn the Graph-EFM prior; defaults to True.
     prior_dist : str, default "isotropic"
         Graph-EFM prior covariance, isotropic (default) or diagonal.
+        Only used when learn_prior is True.
     """
 
     model: str = "graph_lam"
