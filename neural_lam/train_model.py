@@ -96,6 +96,30 @@ class Run:
         return self.plot_dir / f"example_plots_{example_i}"
 
 
+def _checkpoint_loading_kwargs() -> dict[str, bool]:
+    """Return options for loading a trusted checkpoint.
+
+    Returns
+    -------
+    dict of str to bool
+        ``weights_only=False`` to permit trusted checkpoint metadata.
+    """
+    return {"weights_only": False}
+
+
+def _load_trusted_checkpoint(
+    checkpoint_loader: Any,
+    checkpoint_path: str | Path,
+    **kwargs: Any,
+) -> Any:
+    """Load a trusted checkpoint with full metadata enabled for this call."""
+    return checkpoint_loader(
+        checkpoint_path,
+        **_checkpoint_loading_kwargs(),
+        **kwargs,
+    )
+
+
 def build_graph_efm_predictor(
     predictor_class: type,
     args: Namespace,
@@ -361,12 +385,13 @@ def load_forecasting_module_from_checkpoint(
     forecaster, module_class, _ = build_forecaster(
         args, config, datastore, predictor
     )
-    return module_class.load_from_checkpoint(
+    checkpoint_loader = cast("Any", module_class.load_from_checkpoint)
+    return _load_trusted_checkpoint(
+        checkpoint_loader,
         ckpt_path,
         forecaster=forecaster,
         datastore=datastore,
         datastore_boundary=datastore_boundary,
-        weights_only=False,
         **({"config": config} if is_graph_efm else {}),
     )
 
@@ -435,12 +460,45 @@ def build_parser() -> ArgumentParser:
     runtime_group.add_argument(
         "--load",
         type=str,
-        help="Path to load model parameters from",
+        help="Checkpoint path used for full training resume or evaluation",
     )
     runtime_group.add_argument(
         "--restore_opt",
         action="store_true",
         help="If optimizer state should be restored with model",
+    )
+    runtime_group.add_argument(
+        "--pretrained_checkpoint",
+        type=str,
+        help="Checkpoint used to initialize selected components for a fresh "
+        "training run",
+    )
+    runtime_group.add_argument(
+        "--pretrained_components",
+        nargs="+",
+        default=[],
+        help="Nested module paths (for example, "
+        "forecaster.predictor.processor) to initialize from "
+        "--pretrained_checkpoint",
+    )
+    runtime_group.add_argument(
+        "--freeze_components",
+        nargs="+",
+        default=[],
+        help="Nested module paths whose parameters should be frozen",
+    )
+    runtime_group.add_argument(
+        "--allow_missing_compatibility_metadata",
+        action="store_true",
+        help="Allow a legacy pretrained checkpoint without compatibility "
+        "metadata; the caller assumes graph and model-behavior compatibility "
+        "responsibility",
+    )
+    runtime_group.add_argument(
+        "--allow_incompatible_pretrained_behavior",
+        action="store_true",
+        help="Allow known model execution-setting differences when loading "
+        "pretrained components",
     )
 
     # Model architecture
@@ -788,6 +846,53 @@ def fit(
     Run
         Object containing paths to run outputs and saved checkpoints.
     """
+    if (
+        train_config.pretrained_checkpoint is not None
+        and not train_config.pretrained_checkpoint.strip()
+    ):
+        raise ValueError("pretrained_checkpoint must not be empty.")
+    if train_config.load is not None and not train_config.load.strip():
+        raise ValueError("load must not be empty.")
+    has_pretrained_checkpoint = train_config.pretrained_checkpoint is not None
+    has_pretrained_components = bool(train_config.pretrained_components)
+    if has_pretrained_checkpoint != has_pretrained_components:
+        raise ValueError(
+            "pretrained_checkpoint and pretrained_components must be set "
+            "together."
+        )
+    if has_pretrained_checkpoint and train_config.load is not None:
+        raise ValueError(
+            "pretrained_checkpoint cannot be combined with load: pretrained "
+            "initialization starts a fresh run, while load resumes a run."
+        )
+    if has_pretrained_checkpoint and train_config.eval:
+        raise ValueError(
+            "pretrained_checkpoint is only supported for training, not "
+            "evaluation."
+        )
+    if has_pretrained_checkpoint and train_config.restore_opt:
+        raise ValueError(
+            "restore_opt cannot be used with pretrained_checkpoint because "
+            "pretrained initialization starts with a fresh optimizer."
+        )
+    if (
+        train_config.allow_missing_compatibility_metadata
+        and not has_pretrained_checkpoint
+    ):
+        raise ValueError(
+            "allow_missing_compatibility_metadata requires "
+            "pretrained_checkpoint and pretrained_components."
+        )
+    if (
+        train_config.allow_incompatible_pretrained_behavior
+        and not has_pretrained_checkpoint
+    ):
+        raise ValueError(
+            "allow_incompatible_pretrained_behavior requires "
+            "pretrained_checkpoint and pretrained_components."
+        )
+    if train_config.eval and train_config.freeze_components:
+        raise ValueError("freeze_components is only supported for training.")
     if train_config.val_interval < 1:
         raise ValueError(
             "val_interval must be at least 1, got "
@@ -912,6 +1017,12 @@ def fit(
     predictor_class = MODELS[model_config.model]
     predictor = build_predictor(predictor_class, hparams, config, datastore)
 
+    if has_pretrained_checkpoint and not predictor.supports_pretrained_transfer:
+        raise ValueError(
+            f"Selective pretrained initialization is not supported for "
+            f"{model_config.model!r}."
+        )
+
     if not train_config.eval and not predictor.trainable:
         raise ValueError(
             f"The {model_config.model} model cannot be trained. Run with "
@@ -920,23 +1031,63 @@ def fit(
     forecaster, module_class, module_kwargs = build_forecaster(
         hparams, config, datastore, predictor
     )
+    if has_pretrained_checkpoint and str(compute_config.precision) in {
+        "64",
+        "64-true",
+    }:
+        forecaster.double()
 
-    model = module_class(
-        forecaster=forecaster,
-        config=config,
-        datastore=datastore,
-        datastore_boundary=datastore_boundary,
-        lr=train_config.lr,
-        restore_opt=train_config.restore_opt,
-        n_example_pred=train_config.n_example_pred,
-        create_gif=train_config.create_gif,
-        val_steps_to_log=train_config.val_steps_to_log,
-        train_steps_to_log=train_config.train_steps_to_log,
-        metrics_watch=train_config.metrics_watch,
-        var_leads_metrics_watch=train_config.var_leads_metrics_watch,
-        args=hparams,
+    module_init_kwargs: dict[str, Any] = {
+        "forecaster": forecaster,
+        "config": config,
+        "datastore": datastore,
+        "datastore_boundary": datastore_boundary,
+        "lr": train_config.lr,
+        "restore_opt": train_config.restore_opt,
+        "n_example_pred": train_config.n_example_pred,
+        "create_gif": train_config.create_gif,
+        "val_steps_to_log": train_config.val_steps_to_log,
+        "train_steps_to_log": train_config.train_steps_to_log,
+        "metrics_watch": train_config.metrics_watch,
+        "var_leads_metrics_watch": train_config.var_leads_metrics_watch,
+        "args": hparams,
         **module_kwargs,
-    )
+    }
+    if train_config.pretrained_checkpoint is not None:
+        checkpoint_loader = cast(
+            "Any", DeterministicForecastingModule.load_from_checkpoint
+        )
+        transfer_module_kwargs = dict(module_init_kwargs)
+        transfer_module_kwargs["target_args"] = transfer_module_kwargs.pop(
+            "args"
+        )
+        model = _load_trusted_checkpoint(
+            checkpoint_loader,
+            train_config.pretrained_checkpoint,
+            map_location="cpu",
+            strict=True,
+            pretrained_components=train_config.pretrained_components,
+            allow_missing_compatibility_metadata=(
+                train_config.allow_missing_compatibility_metadata
+            ),
+            allow_incompatible_pretrained_behavior=(
+                train_config.allow_incompatible_pretrained_behavior
+            ),
+            **transfer_module_kwargs,
+        )
+    else:
+        model = module_class(**module_init_kwargs)
+
+    if train_config.freeze_components:
+        model.freeze_components(train_config.freeze_components)
+        if not any(parameter.requires_grad for parameter in model.parameters()):
+            raise ValueError(
+                "freeze_components leaves no trainable parameters."
+            )
+        utils.log_on_rank_zero(
+            "Frozen model components: "
+            + ", ".join(train_config.freeze_components)
+        )
 
     prefix = f"eval-{train_config.eval}-" if train_config.eval else "train-"
     if logging_config.logger_run_name:
@@ -957,6 +1108,7 @@ def fit(
         )
 
     run_dir = os.path.join(logging_config.runs_root, run_name)
+    os.makedirs(run_dir, exist_ok=True)
 
     training_logger = utils.setup_training_logger(
         datastore=datastore, args=hparams, run_name=run_name, run_dir=run_dir
@@ -1021,6 +1173,7 @@ def fit(
             model=model,
             datamodule=data_module,
             ckpt_path=train_config.load,
+            weights_only=False,
         )
         checkpoint_path = train_config.load
     else:
@@ -1028,6 +1181,7 @@ def fit(
             model=model,
             datamodule=data_module,
             ckpt_path=train_config.load,
+            weights_only=False,
         )
         checkpoint_path = (
             val_checkpoint.best_model_path or latest_checkpoint.best_model_path
