@@ -79,7 +79,7 @@ Graph-EFM options are CLI arguments:
 | `--encoder_layers` | 2 | Variational encoder mesh depth |
 | `--decoder_layers` | 4 | Decoder mesh depth |
 | `--learn_prior` / `--no-learn_prior` | learned | Learned or standard normal prior |
-| `--prior_dist` | isotropic | Isotropic or diagonal prior covariance |
+| `--prior_dist` | isotropic | Isotropic or diagonal prior covariance (only used with `--learn_prior`) |
 | `--kl_beta` | 1.0 | KL weight; zero skips the prior in the variational rollout |
 | `--crps_weight` | 0.0 | Fair CRPS weight; zero disables extra rollouts |
 | `--crps_members` | 2 | Independent prior trajectories for fair CRPS (at least two) |
