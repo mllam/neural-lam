@@ -51,6 +51,7 @@ import yaml
 from neural_lam.create_graph import create_graph_from_datastore
 from neural_lam.datastore import DATASTORES, init_datastore
 from neural_lam.datastore.mdp import MDPDatastore
+from neural_lam.datastore.npyfilesmeps import NpyFilesDatastoreMEPS
 from neural_lam.datastore.plot_example import plot_example_from_datastore
 from tests.conftest import (
     DATASTORE_EXAMPLES_ROOT_PATH,
@@ -608,3 +609,105 @@ def test_symlinked_config_resolves_to_the_real_directory():
 
     assert datastore.root_path == linked.resolve().parent
     assert datastore.root_path.name == "danra_100m_winds"
+
+
+def _write_npyfilesmeps_config(
+    root_path: Path, step_length: int | str, num_timesteps: int = 25
+) -> Path:
+    """Write a minimal NpyFilesDatastoreMEPS YAML config for unit tests."""
+    config = {
+        "dataset": {
+            "name": "meps_test",
+            "var_names": ["t_2"],
+            "var_units": ["K"],
+            "var_longnames": ["t_heightAboveGround_2_instant"],
+            "num_forcing_features": 6,
+            "num_timesteps": num_timesteps,
+            "step_length": step_length,
+            "num_ensemble_members": 1,
+        },
+        "grid_shape_state": [2, 2],
+        "projection": {
+            "class_name": "LambertConformal",
+            "kwargs": {"central_latitude": 63.3, "central_longitude": 15.0},
+        },
+    }
+    config_path = root_path / "meps.datastore.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return config_path
+
+
+def test_npyfilesmeps_rejects_numeric_step_length(tmp_path):
+    """Bare numeric step_length values raise ValueError instead of seconds."""
+    config_path = _write_npyfilesmeps_config(tmp_path, step_length=3)
+
+    with pytest.raises(ValueError, match="step_length"):
+        NpyFilesDatastoreMEPS(config_path=config_path)
+
+
+def test_npyfilesmeps_pt1h_datetime_forcing_varies(tmp_path):
+    """With ``step_length: PT1H``, forecast leads are hourly and forcing
+    varies across lead times instead of freezing."""
+    ny, nx, num_timesteps = 2, 2, 25
+    static_dir = tmp_path / "static"
+    train_dir = tmp_path / "samples" / "train"
+    static_dir.mkdir(parents=True)
+    train_dir.mkdir(parents=True)
+
+    xx, yy = np.meshgrid(
+        np.arange(nx, dtype=np.float32), np.arange(ny, dtype=np.float32)
+    )
+    np.save(static_dir / "nwp_xy.npy", np.stack([xx, yy], axis=0))
+    np.save(
+        static_dir / "border_mask.npy", np.zeros((ny, nx), dtype=np.float32)
+    )
+    np.save(
+        static_dir / "surface_geopotential.npy",
+        np.zeros((ny, nx), dtype=np.float32),
+    )
+    np.save(
+        train_dir / "nwp_2022040100_mbr000.npy",
+        np.zeros((num_timesteps, ny, nx, 1), dtype=np.float32),
+    )
+    np.save(
+        train_dir / "nwp_toa_downwelling_shortwave_flux_2022040100.npy",
+        np.zeros((num_timesteps, ny, nx), dtype=np.float32),
+    )
+    np.save(
+        train_dir / "wtr_2022040100.npy", np.zeros((ny, nx), dtype=np.float32)
+    )
+
+    config_path = _write_npyfilesmeps_config(
+        tmp_path, step_length="PT1H", num_timesteps=num_timesteps
+    )
+    datastore = NpyFilesDatastoreMEPS(config_path=config_path)
+    assert datastore.step_length == timedelta(hours=1)
+
+    da_forcing = datastore.get_dataarray(
+        category="forcing", split="train", standardize=False
+    )
+    expected_elapsed = np.arange(num_timesteps) * np.timedelta64(1, "h")
+    np.testing.assert_array_equal(
+        da_forcing.elapsed_forecast_duration.values, expected_elapsed
+    )
+    sin_hour = (
+        da_forcing.sel(forcing_feature="sin_hour")
+        .isel(analysis_time=0, grid_index=0)
+        .values
+    )
+    assert np.ptp(sin_hour) > 0
+
+
+@pytest.mark.requires_real_data
+def test_npyfilesmeps_hourly_step_length_and_datetime_forcing():
+    """Example MEPS datastore loads 1 h steps so datetime forcing varies."""
+    datastore = init_datastore_example("npyfilesmeps")
+    assert datastore.step_length == timedelta(hours=1)
+
+    da_forcing = datastore.get_dataarray(category="forcing", split="train")
+    sin_hour = (
+        da_forcing.sel(forcing_feature="sin_hour")
+        .isel(analysis_time=0, grid_index=0)
+        .values
+    )
+    assert np.ptp(sin_hour) > 0
