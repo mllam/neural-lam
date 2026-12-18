@@ -72,6 +72,7 @@ def download_meps_example_reduced_dataset():
     with config_path.open() as f:
         config = yaml.safe_load(f)
 
+    config_changed = False
     if "class" in config["projection"]:
         # XXX: should update the dataset stored on S3 with the change below
         #
@@ -80,7 +81,18 @@ def download_meps_example_reduced_dataset():
         # attribute of the object and so we can't use it to define a python
         # dataclass
         config["projection"]["class_name"] = config["projection"].pop("class")
+        config_changed = True
 
+    if isinstance(config["dataset"].get("step_length"), (int, float)):
+        # XXX: should update the dataset stored on S3 with the change below
+        #
+        # `meps_example_reduced` stores 1-hourly steps; bare integer `3` was
+        # left over from before #172 changed `step_length` to `timedelta` and
+        # would otherwise be parsed as 3 seconds.
+        config["dataset"]["step_length"] = "PT1H"
+        config_changed = True
+
+    if config_changed:
         with config_path.open("w") as f:
             yaml.dump(config, f)
 
