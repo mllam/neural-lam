@@ -14,6 +14,7 @@ A few of the key ones are outlined below:
 * `--ar_steps_train`: Number of time steps to unroll for when making predictions and computing the loss
 * `--ar_steps_eval`: Number of time steps to unroll for during validation steps
 * `--loss`: Which of the loss functions in `neural_lam/metrics.py` to train on
+* `--output_std`: Also predict a standard deviation for each output variable. Training a deterministic model with this requires `--loss nll` or `--loss crps_gauss`, since the other losses can not learn a standard deviation.
 * `--gradient_checkpointing`: For deterministic models, recompute autoregressive step activations in the backward pass to reduce peak memory at the cost of extra compute.
 
 Checkpoints of trained models are stored under `runs/<run-name>/checkpoints/`, alongside Lightning and logger outputs for the same run.

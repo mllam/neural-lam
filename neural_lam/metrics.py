@@ -538,13 +538,22 @@ ENSEMBLE_METRICS: dict[str, Callable[..., torch.Tensor]] = {
 }
 
 
-DEFINED_METRICS: dict[str, Callable[..., torch.Tensor]] = {
+# Metrics that penalize a too large ``pred_std``, so that a model can learn it
+OUTPUT_STD_METRICS: dict[str, Callable[..., torch.Tensor]] = {
+    "nll": nll,
+    "crps_gauss": crps_gauss,
+}
+
+DETERMINISTIC_METRICS: dict[str, Callable[..., torch.Tensor]] = {
     "mse": mse,
     "mae": mae,
     "wmse": wmse,
     "wmae": wmae,
-    "nll": nll,
-    "crps_gauss": crps_gauss,
+    **OUTPUT_STD_METRICS,
+}
+
+DEFINED_METRICS: dict[str, Callable[..., torch.Tensor]] = {
+    **DETERMINISTIC_METRICS,
     **ENSEMBLE_METRICS,
 }
 
@@ -571,6 +580,28 @@ def requires_pred_std(metric: Callable[..., torch.Tensor]) -> bool:
     """
     pred_std_param = inspect.signature(metric).parameters["pred_std"]
     return pred_std_param.default is inspect.Parameter.empty
+
+
+def supports_output_std(metric: Callable[..., torch.Tensor]) -> bool:
+    """
+    Return whether ``metric`` can train a predicted standard deviation.
+
+    This is stricter than ``requires_pred_std``: ``wmse`` and ``wmae`` need a
+    ``pred_std`` but only divide by it, so as training losses they are
+    minimized by letting a predicted standard deviation grow without bound.
+
+    Parameters
+    ----------
+    metric : callable
+        A metric from ``DEFINED_METRICS``, e.g. as returned by
+        ``get_metric``.
+
+    Returns
+    -------
+    bool
+        True if ``metric`` is one of ``OUTPUT_STD_METRICS``.
+    """
+    return metric in OUTPUT_STD_METRICS.values()
 
 
 def requires_ensemble(metric: Callable[..., torch.Tensor]) -> bool:

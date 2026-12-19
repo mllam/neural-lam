@@ -54,6 +54,14 @@ def test_wandb_resume_not_exposed():
         )
 
 
+@pytest.mark.parametrize("loss", ["unknown", "crps_ens"])
+def test_cli_rejects_invalid_deterministic_loss(loss, capsys):
+    parser = neural_lam.train_model.build_parser()
+    with pytest.raises(SystemExit, match="2"):
+        parser.parse_args(["--config_path", "dummy.yaml", "--loss", loss])
+    assert "argument --loss: invalid choice" in capsys.readouterr().err
+
+
 # --- setup_training_logger tests ----------------------------------------------
 
 
