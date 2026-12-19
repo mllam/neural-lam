@@ -16,8 +16,8 @@ import xarray as xr
 from cartopy import crs as ccrs
 
 # First-party
+from neural_lam import api, vis
 from neural_lam import config as nlconfig
-from neural_lam import vis
 from neural_lam.create_graph import create_graph_from_datastore
 from neural_lam.models import (
     DeterministicARForecaster,
@@ -990,4 +990,121 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     assert len(model._test_spatial_steps) == 0
     assert len(model.spatial_loss_maps) == 0
 
+    plt.close("all")
+
+
+def test_test_step_plot_examples_uses_datamodule_eval_split(
+    tmp_path, dummy_graph_dir
+):
+    """`test_step` forwards `trainer.datamodule.eval_split` to `plot_examples`
+    and falls back to `"test"` when no datamodule is attached."""
+    datastore = DummyDatastore()
+    shutil.copytree(dummy_graph_dir, datastore.root_path / "graph" / "1level")
+
+    config = nlconfig.NeuralLAMConfig(
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        },
+    )
+    predictor = GraphLAM(
+        datastore=datastore,
+        graph_name="1level",
+        hidden_dim=4,
+        hidden_layers=1,
+        processor_layers=1,
+        mesh_aggr="sum",
+        num_past_forcing_steps=0,
+        num_future_forcing_steps=0,
+        output_std=False,
+        output_clamping_lower=config.training.output_clamping.lower,
+        output_clamping_upper=config.training.output_clamping.upper,
+    )
+    forecaster = DeterministicARForecaster(
+        predictor, datastore, config=config, loss="mse"
+    )
+    model = DeterministicForecastingModule(
+        forecaster=forecaster,
+        config=config,
+        datastore=datastore,
+        lr=1.0e-3,
+        restore_opt=False,
+        n_example_pred=2,
+        val_steps_to_log=[1],
+    )
+
+    mock_trainer = MagicMock()
+    mock_trainer.is_global_zero = True
+    mock_trainer.sanity_checking = False
+    mock_trainer.current_epoch = 0
+    mock_trainer.logger = MagicMock(save_dir=str(tmp_path))
+    mock_trainer.datamodule.eval_split = "val"
+    model._trainer = mock_trainer
+
+    num_grid_nodes = datastore.num_grid_points
+    num_state_vars = datastore.get_num_data_vars(category="state")
+    prediction = torch.zeros(1, 2, num_grid_nodes, num_state_vars)
+    target = torch.zeros(1, 2, num_grid_nodes, num_state_vars)
+    model._compute_prediction_and_loss = MagicMock(
+        return_value=(prediction, target, None, torch.zeros(2))
+    )
+    model.plot_examples = MagicMock()
+
+    dummy_batch = (
+        torch.zeros(1, 2, num_grid_nodes, num_state_vars),
+        target,
+        torch.zeros(1, 2, num_grid_nodes, 0),
+        torch.zeros(1, 2, num_grid_nodes, 0),
+        torch.zeros(1, 2, dtype=torch.long),
+    )
+
+    model.test_step(dummy_batch, batch_idx=0)
+    assert model.plot_examples.call_args.kwargs["split"] == "val"
+
+    mock_trainer.datamodule = None
+    model.test_step(dummy_batch, batch_idx=0)
+    assert model.plot_examples.call_args.kwargs["split"] == "test"
+
+
+def test_eval_val_plots_examples_without_test_split(tmp_path, monkeypatch):
+    """Evaluating on `val` plots example predictions from `val`, so it must not
+    fail when the `test` split is unavailable."""
+    datastore = DummyDatastore(n_grid_points=100, n_timesteps=8)
+    original_get_dataarray = datastore.get_dataarray
+
+    def _get_dataarray_no_test(category: str, split: str | None, **kwargs):
+        if split == "test":
+            raise FileNotFoundError("test split is not available")
+        return original_get_dataarray(category=category, split=split, **kwargs)
+
+    monkeypatch.setattr(datastore, "get_dataarray", _get_dataarray_no_test)
+    config = nlconfig.NeuralLAMConfig(
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=str(datastore.root_path),
+            )
+        }
+    )
+
+    eval_run = api.evaluate(
+        datastore=datastore,
+        config=config,
+        model="persistence",
+        eval="val",
+        ar_steps_eval=2,
+        val_steps_to_log=[1, 2],
+        num_past_forcing_steps=0,
+        num_future_forcing_steps=0,
+        n_example_pred=1,
+        create_gif=True,
+        num_workers=0,
+        batch_size=1,
+        devices=1,
+        runs_root=str(tmp_path / "runs"),
+        logger_run_name="eval_val_no_test",
+    )
+    assert eval_run.example_plots(1).exists()
     plt.close("all")
