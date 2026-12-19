@@ -1052,13 +1052,15 @@ def fit(
                 train_config.load if train_config.load_training_state else None
             ),
         )
-        # A resumed callback still points to the checkpoint of the previous run
-        # until it saves one itself, so skip paths outside this run.
+        # Prefer the best validated checkpoint. A resumed callback still points
+        # to the one of the previous run until it saves one itself, so skip
+        # paths that are outside this run or were deleted since.
         checkpoint_path = None
-        for callback in (latest_checkpoint, val_checkpoint):
-            path = callback.best_model_path
-            if path and Path(path).parent == Path(str(callback.dirpath)):
+        for callback in (val_checkpoint, latest_checkpoint):
+            path = Path(callback.best_model_path)
+            if path.parent == Path(str(callback.dirpath)) and path.exists():
                 checkpoint_path = path
+                break
 
     # Close the W&B run so a later train/evaluate call in the same Python
     # session (e.g. a notebook) starts a new run instead of reusing this one.

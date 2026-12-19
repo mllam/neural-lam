@@ -248,30 +248,44 @@ def test_resumed_run_does_not_return_previous_checkpoint(
     assert run.checkpoint_path == (expected and run.checkpoint_dir / expected)
 
 
-def test_resume_in_same_directory_keeps_best_checkpoint(
-    datastore_and_config, tmp_path
-):
-    """The best validation loss carries over when the directory is reused."""
+@pytest.mark.parametrize("best_deleted", [False, True])
+def test_resume_in_same_directory(datastore_and_config, tmp_path, best_deleted):
+    """The best checkpoint so far is kept, or replaced by the last if gone."""
     first = _train(datastore_and_config, tmp_path, "run", epochs=1)
-    best = torch.load(first.checkpoint_path, weights_only=False)
+    assert first.checkpoint_path.name == "min_val_loss.ckpt"
+    last = first.checkpoint_dir / "last.ckpt"
+    saved = torch.load(last, weights_only=False)
 
-    # With this learning rate the second epoch makes the model worse
-    checkpoint = first.checkpoint_dir / "last.ckpt"
-    saved = torch.load(checkpoint, weights_only=False)
-    saved["optimizer_states"][0]["param_groups"][0]["lr"] = 10.0
-    torch.save(saved, checkpoint)
+    # No validation loss can be below -1, so the next one is always worse
+    (best_state,) = (
+        state
+        for state in saved["callbacks"].values()
+        if state.get("monitor") == "val_mean_loss"
+    )
+    best_state["best_k_models"] = {
+        path: torch.tensor(-1.0) for path in best_state["best_k_models"]
+    }
+    torch.save(saved, last)
+    if best_deleted:
+        first.checkpoint_path.unlink()
+
     second = _train(
         datastore_and_config,
         tmp_path,
         "run",
-        load=str(checkpoint),
+        load=str(last),
         load_training_state=True,
         epochs=2,
     )
 
-    assert second.checkpoint_path == first.checkpoint_path
-    kept = torch.load(second.checkpoint_path, weights_only=False)
-    assert kept["global_step"] == best["global_step"]
+    resumed = torch.load(last, weights_only=False)
+    assert resumed["global_step"] == 2 * saved["global_step"]
+    assert second.checkpoint_path == (
+        last if best_deleted else first.checkpoint_path
+    )
+    assert [path.name for path in first.checkpoint_dir.glob("min_val*")] == (
+        [] if best_deleted else ["min_val_loss.ckpt"]
+    )
 
 
 def test_load_pre_refactor_checkpoint(

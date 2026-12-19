@@ -136,7 +136,7 @@ python -m neural_lam.train_model --config_path <config> \
 ```
 
 The learning rate then comes from the checkpoint, so `--lr` has no effect.
-The resumed run gets its own directory, where `min_val_loss.ckpt` is the best checkpoint since resuming. Set `--logger_run_name` to the name of the old run to continue in its directory and keep comparing against its best validation loss.
+The resumed run gets its own directory, where `min_val_loss.ckpt` is the best checkpoint since resuming. To continue in the directory of the old run and keep comparing against its best validation loss, set the same `--logger_run_name` and `--runs_root`. Add `--wandb_id` to also continue the same W&B run.
 
 ### High Performance Computing
 
