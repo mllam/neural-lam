@@ -14,10 +14,12 @@ import pytest
 import torch
 import xarray as xr
 from cartopy import crs as ccrs
+from torch.utils.data import default_collate
 
 # First-party
 from neural_lam import config as nlconfig
 from neural_lam import vis
+from neural_lam.batch import ForecastBatch
 from neural_lam.create_graph import create_graph_from_datastore
 from neural_lam.models import (
     DeterministicARForecaster,
@@ -540,7 +542,7 @@ def model_and_batch(tmp_path, time_step, time_unit, dummy_graph_dir):
 
     # Get a batch (just use one sample).
     sample = dataset[0]
-    batch = tuple(torch.stack([item]) for item in sample)
+    batch = default_collate([sample])
 
     return model, batch, datastore, tmp_path
 
@@ -573,8 +575,8 @@ def test_plot_examples_integration_saves_figure(
     )
 
     # Generate prediction
-    (init_states, target, forcing_features, _boundary, _batch_times) = batch
-    prediction, _ = model.forecaster(init_states, forcing_features, target)
+    target = batch.target_states
+    prediction, _ = model.forecaster(batch.init_states, batch.forcing, target)
 
     # Rescale to original data scale
     da_state_stats = datastore.get_standardization_dataarray("state")
@@ -595,7 +597,7 @@ def test_plot_examples_integration_saves_figure(
     # Get first example.
     pred_slice = prediction_rescaled[0].detach()
     target_slice = target_rescaled[0].detach()
-    time_slice = batch[4][0]
+    time_slice = batch.target_times[0]
 
     # Create DataArrays.
     dataset = WeatherDataset(datastore=datastore, split="train")
@@ -688,7 +690,7 @@ def test_plot_examples_gif_integration(model_and_batch, monkeypatch):
         )
 
     var_names = datastore.get_vars_names("state")
-    pred_steps = batch[1].shape[1]
+    pred_steps = batch.target_states.shape[1]
     example_i = 1
     plot_dir = tmp_path / f"example_plots_{example_i}"
 
@@ -951,12 +953,12 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
         return_value=(prediction, target, pred_std, time_step_loss)
     )
 
-    dummy_batch = (
-        torch.zeros(batch_size, 1, num_grid_nodes, num_state_vars),
-        target,
-        torch.zeros(batch_size, 1, num_grid_nodes, 0),
-        torch.zeros(batch_size, 1, num_grid_nodes, 0),
-        torch.zeros(batch_size, dtype=torch.long),
+    dummy_batch = ForecastBatch(
+        init_states=torch.zeros(batch_size, 2, num_grid_nodes, num_state_vars),
+        target_states=target,
+        forcing=torch.zeros(batch_size, pred_steps, num_grid_nodes, 0),
+        boundary_forcing=torch.zeros(batch_size, pred_steps, num_grid_nodes, 0),
+        target_times=torch.zeros(batch_size, pred_steps, dtype=torch.long),
     )
 
     model.test_step(dummy_batch, batch_idx=0)

@@ -342,7 +342,7 @@ def test_time_slicing_boundary_analysis(
         num_future_boundary_steps=num_future_boundary_steps,
     )
 
-    _, _, _, boundary, _ = [tensor.numpy() for tensor in dataset[0]]
+    boundary = dataset[0].boundary_forcing.numpy()
 
     # The first target is t_2, i.e. boundary index BOUNDARY_PAD + 2
     boundary_center = BOUNDARY_PAD + 2
@@ -391,7 +391,7 @@ def test_boundary_step_length_mismatch_supported():
         num_future_boundary_steps=1,
     )
 
-    _, _, _, boundary, _ = [tensor.numpy() for tensor in dataset[0]]
+    boundary = dataset[0].boundary_forcing.numpy()
     # First target state is at hour 2; nearest boundary <= hour 2 is hour 0
     # (= boundary_values[1] = 101). Window [past=1, future=1] takes
     # boundary_values[0], boundary_values[1], boundary_values[2].
@@ -495,7 +495,7 @@ def test_analysis_interior_with_forecast_boundary():
         num_future_boundary_steps=1,
     )
 
-    _, _, _, boundary, _ = [t.numpy() for t in dataset[0]]
+    boundary = dataset[0].boundary_forcing.numpy()
     # Init is 01-06, targets 01-07 and 01-08. The launch at 01-06 (index
     # 2) is used, so the targets are its leads 1 and 2.
     expected_analysis_idx = 2
@@ -554,7 +554,7 @@ def test_forecast_boundary_anchors_on_init_not_target():
         num_future_boundary_steps=1,
     )
 
-    _, _, _, boundary, _ = [t.numpy() for t in dataset[0]]
+    boundary = dataset[0].boundary_forcing.numpy()
     # From launch 01, targets 04 and 06 are leads 3 and 5
     expected_analysis_idx = 2
     assert boundary.shape == (2, 1, 3)
@@ -698,7 +698,7 @@ def test_forecast_interior_cropped_when_boundary_ends_early():
         [1004.0, 1005.0, 1006.0, 1005.0, 1006.0, 1007.0],
     ]
     for idx in range(len(dataset)):
-        _, _, _, boundary, _ = dataset[idx]
+        boundary = dataset[idx].boundary_forcing
         assert boundary.flatten().tolist() == expected[idx]
 
 

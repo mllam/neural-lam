@@ -9,10 +9,11 @@ import torch
 
 # Local
 from ... import metrics
+from ...batch import ForecastBatch
 from ...config import NeuralLAMConfig
 from ...datastore.base import BaseDatastore
 from ..forecasters.probabilistic import BaseProbabilisticForecaster
-from .base import BaseForecastingModule, Batch
+from .base import BaseForecastingModule
 
 
 class ProbabilisticForecastingModule(BaseForecastingModule):
@@ -138,7 +139,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
     def _ensemble_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
     ) -> dict[str, torch.Tensor]:
         """
         Score an ensemble with mean error and fair CRPS.
@@ -155,7 +156,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
 
         Returns
@@ -164,18 +165,17 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
             Per-variable metrics, each with shape
             (B, pred_steps, num_state_vars), for epoch-end aggregation.
         """
-        init_states, target_states, forcing_features, _boundary, _ = batch
         ensemble, _ = self.forecaster.sample_ensemble(
-            init_states,
-            forcing_features,
-            target_states,
+            batch.init_states,
+            batch.forcing,
+            batch.target_states,
             num_members=self.eval_ensemble_size,
         )
         ensemble_mean = ensemble.mean(dim=1)
 
         entry_mses = metrics.mse(
             ensemble_mean,
-            target_states,
+            batch.target_states,
             mask=self.interior_mask_bool,
             sum_vars=False,
         )  # (B, pred_steps, num_state_vars)
@@ -184,7 +184,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
         if self.eval_ensemble_size > 1:
             values["crps_ens"] = metrics.crps_ens_fair(
                 ensemble,
-                target_states,
+                batch.target_states,
                 mask=self.interior_mask_bool,
                 sum_vars=False,
             )
@@ -192,7 +192,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
     def _log_objective(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
     ) -> None:
         """
         Log the forecaster's own training objective as ``val_mean_loss``.
@@ -207,14 +207,13 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         """
-        init_states, target_states, forcing_features, _boundary, _ = batch
         batch_loss, loss_components = self.forecaster.compute_training_loss(
-            init_states,
-            forcing_features,
-            target_states,
+            batch.init_states,
+            batch.forcing,
+            batch.target_states,
             interior_mask_bool=self.interior_mask_bool,
         )
 
@@ -226,12 +225,12 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
             log_dict,
             on_epoch=True,
             sync_dist=True,
-            batch_size=init_states.shape[0],
+            batch_size=batch.init_states.shape[0],
         )
 
     def validation_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         batch_idx: int,
     ) -> None:
         """
@@ -243,7 +242,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         batch_idx : int
             The index of the batch.
@@ -257,7 +256,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
     def test_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         batch_idx: int,
     ) -> None:
         """
@@ -269,7 +268,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         batch_idx : int
             The index of the batch.

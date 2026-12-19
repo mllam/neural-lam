@@ -12,10 +12,11 @@ import torch
 
 # Local
 from ... import metrics, vis
+from ...batch import ForecastBatch
 from ...config import NeuralLAMConfig
 from ...datastore.base import BaseDatastore
 from ..forecasters.deterministic import BaseDeterministicForecaster
-from .base import BaseForecastingModule, Batch
+from .base import BaseForecastingModule
 
 
 class DeterministicForecastingModule(BaseForecastingModule):
@@ -125,7 +126,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
 
     def training_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
     ) -> torch.Tensor:
         """
         Perform a single training step, logging the per-step breakdown.
@@ -139,7 +140,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
 
         Returns
@@ -150,13 +151,13 @@ class DeterministicForecastingModule(BaseForecastingModule):
         _, _, _, time_step_loss = self._compute_prediction_and_loss(batch)
         batch_loss = torch.mean(time_step_loss)
         self._log_step_loss(
-            time_step_loss, batch_loss, "train", batch[0].shape[0]
+            time_step_loss, batch_loss, "train", batch.init_states.shape[0]
         )
         return batch_loss
 
     def _compute_prediction_and_loss(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
         """
         Compute predicted mean, standard deviation, and step-wise loss.
@@ -170,7 +171,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple of torch.Tensor
+        batch : ForecastBatch
             The batch of data.
 
         Returns
@@ -204,7 +205,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
 
     def validation_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         batch_idx: int,
     ) -> None:
         """
@@ -212,7 +213,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         batch_idx : int
             The index of the batch.
@@ -222,7 +223,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
         )
 
         mean_loss = torch.mean(time_step_loss)
-        batch_size = batch[0].shape[0]
+        batch_size = batch.init_states.shape[0]
         self._log_step_loss(time_step_loss, mean_loss, "val", batch_size)
 
         # Reported independently of the training objective, so computed here
@@ -238,7 +239,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
     # pylint: disable-next=unused-argument
     def test_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         batch_idx: int,
     ) -> None:
         """
@@ -246,7 +247,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         batch_idx : int
             The index of the batch.
@@ -262,7 +263,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
             self.test_metrics["output_std"].append(mean_pred_std)
 
         mean_loss = torch.mean(time_step_loss)
-        batch_size = batch[0].shape[0]
+        batch_size = batch.init_states.shape[0]
         self._log_step_loss(time_step_loss, mean_loss, "test", batch_size)
 
         # Reported independently of the training objective, so computed here

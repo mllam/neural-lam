@@ -81,7 +81,7 @@ To enable flexibility in what input-data sources can be used with neural-lam, th
    The returned data-array is expected to have the spatial coordinates flattened into a single `grid_index` dimension and all variables and vertical levels stacked into a feature dimension (named as `{category}_feature`).
    The datastore also provides information about the number, names and units of variables in the data, the boundary mask, normalisation values and grid information.
 
-2. A `pytorch.Dataset`-derived class (called `neural_lam.weather_dataset.WeatherDataset`) which takes care of sampling in time to create individual samples for training, validation and testing, and returning `torch.Tensor`-objects.
+2. A `pytorch.Dataset`-derived class (called `neural_lam.weather_dataset.WeatherDataset`) which takes care of sampling in time to create individual samples for training, validation and testing, and returning each as a `neural_lam.batch.ForecastBatch`, a named tuple of `torch.Tensor`-objects (`init_states`, `target_states`, `forcing`, `boundary_forcing` and `target_times`).
    The values are returned unnormalised; normalisation is applied to each batch on the accelerator instead, by `BaseForecastingModule.on_after_batch_transfer`.
 
 Each interior `MDPDatastore` still has its own boundary mask - a rim of `n_boundary_points` grid cells (default 30) excluded from the loss and overwritten with ground truth in the prediction.

@@ -9,6 +9,7 @@ from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 
 # First-party
+from neural_lam.batch import ForecastBatch
 from neural_lam.datastore.npyfilesmeps import compute_standardization_stats
 from neural_lam.datastore.npyfilesmeps.compute_standardization_stats import (
     PaddedWeatherDataset,
@@ -69,7 +70,13 @@ class _FluxIsIndexDataset:
     def __getitem__(self, idx):
         state = torch.full((65, 1, 1), float(idx))
         forcing = torch.full((2, 3, 1), float(idx))
-        return state[:2], state[2:], forcing, torch.zeros(0), torch.zeros(1)
+        return ForecastBatch(
+            init_states=state[:2],
+            target_states=state[2:],
+            forcing=forcing,
+            boundary_forcing=torch.zeros(0),
+            target_times=torch.zeros(1),
+        )
 
 
 def _run_distributed_stats(rank, world_size, n_samples, config_path, init_path):

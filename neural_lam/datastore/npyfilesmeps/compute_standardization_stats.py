@@ -16,6 +16,7 @@ from tqdm import tqdm
 
 # First-party
 from neural_lam import WeatherDataset
+from neural_lam.batch import ForecastBatch
 from neural_lam.datastore import init_datastore
 from neural_lam.utils import get_integer_time
 
@@ -50,9 +51,7 @@ class PaddedWeatherDataset(torch.utils.data.Dataset):
 
     def __getitem__(  # ty: ignore[invalid-method-override]
         self, idx: int
-    ) -> tuple[
-        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
-    ]:
+    ) -> ForecastBatch:
         """Return an item, repeating the final sample for padded indices.
 
         Parameters
@@ -331,9 +330,10 @@ def main(
         assert sampler is not None
         real_masks = ds.real_sample_masks(sampler)
 
-    for batch_i, (init_batch, target_batch, forcing_batch, _, _) in enumerate(
-        tqdm(loader)
-    ):
+    for batch_i, forecast_batch in enumerate(tqdm(loader)):
+        init_batch = forecast_batch.init_states
+        target_batch = forecast_batch.target_states
+        forcing_batch = forecast_batch.forcing
         if distributed:
             init_batch, target_batch, forcing_batch = (
                 init_batch.to(device),
@@ -467,9 +467,11 @@ def main(
         assert sampler_standard is not None
         real_masks_standard = ds_standard.real_sample_masks(sampler_standard)
 
-    for batch_i, (init_batch, target_batch, _, _, _) in enumerate(
+    for batch_i, forecast_batch in enumerate(
         tqdm(loader_standard, disable=rank != 0)
     ):
+        init_batch = forecast_batch.init_states
+        target_batch = forecast_batch.target_states
         if distributed:
             init_batch, target_batch = (
                 init_batch.to(device),
