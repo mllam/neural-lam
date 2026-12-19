@@ -73,7 +73,6 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         datastore: BaseDatastore,
         datastore_boundary: BaseDatastore | None = None,
         lr: float = 1e-3,
-        restore_opt: bool = False,
         n_example_pred: int = 1,
         create_gif: bool = False,
         val_steps_to_log: list[int] | None = None,
@@ -102,8 +101,6 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             statistics.
         lr : float, default 1e-3
             Learning rate for the optimizer.
-        restore_opt : bool, default False
-            Whether to restore optimizer state from checkpoint.
         n_example_pred : int, default 1
             Number of example predictions to plot during testing.
         create_gif : bool, default False
@@ -123,11 +120,11 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         args : argparse.Namespace, optional
             Pre-refactor ``ARModel`` checkpoint hyperparameters. When
             provided, attributes on ``args`` take precedence over the
-            corresponding explicit kwargs (``lr``, ``restore_opt``,
-            ``n_example_pred``, ``create_gif``, ``val_steps_to_log``,
-            ``train_steps_to_log``, ``metrics_watch``,
-            ``var_leads_metrics_watch``) so legacy checkpoints round-trip
-            through ``load_from_checkpoint`` correctly.
+            corresponding explicit kwargs (``lr``, ``n_example_pred``,
+            ``create_gif``, ``val_steps_to_log``, ``train_steps_to_log``,
+            ``metrics_watch``, ``var_leads_metrics_watch``) so legacy
+            checkpoints round-trip through ``load_from_checkpoint``
+            correctly.
         """
         super().__init__()
         # Pre-refactor ``ARModel`` checkpoints saved every hyperparameter nested
@@ -138,7 +135,6 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         # so legacy checkpoints round-trip correctly.
         if args is not None:
             lr = getattr(args, "lr", lr)
-            restore_opt = getattr(args, "restore_opt", restore_opt)
             n_example_pred = getattr(args, "n_example_pred", n_example_pred)
             create_gif = getattr(args, "create_gif", create_gif)
             val_steps_to_log = getattr(
@@ -183,7 +179,6 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             {
                 "config": config,
                 "lr": lr,
-                "restore_opt": restore_opt,
                 "n_example_pred": n_example_pred,
                 "create_gif": create_gif,
                 "val_steps_to_log": val_steps_to_log,
@@ -286,9 +281,6 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         else:
             self.boundary_mean = None
             self.boundary_std = None
-
-        # For making restoring of optimizer state optional
-        self.restore_opt = restore_opt
 
         # For example plotting
         self.n_example_pred = n_example_pred
@@ -1073,7 +1065,3 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                 )
                 loaded_state_dict[new_key] = loaded_state_dict[old_key]
                 del loaded_state_dict[old_key]
-
-        if not self.restore_opt:
-            opt = self.configure_optimizers()
-            checkpoint["optimizer_states"] = [opt.state_dict()]

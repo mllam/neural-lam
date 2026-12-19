@@ -277,7 +277,6 @@ def test_forecasting_module_checkpoint(tmp_path):
         config=config,
         datastore=datastore,
         lr=1e-3,
-        restore_opt=False,
         n_example_pred=1,
         val_steps_to_log=[1],
         metrics_watch=[],
@@ -387,7 +386,6 @@ def test_forecasting_module_old_checkpoint(tmp_path):
         config=config,
         datastore=datastore,
         lr=saved_lr,
-        restore_opt=False,
         n_example_pred=saved_n_example_pred,
         create_gif=saved_create_gif,
         val_steps_to_log=saved_val_steps,
@@ -424,7 +422,6 @@ def test_forecasting_module_old_checkpoint(tmp_path):
         "args": Namespace(
             loss=saved_loss,
             lr=saved_lr,
-            restore_opt=False,
             n_example_pred=saved_n_example_pred,
             create_gif=saved_create_gif,
             val_steps_to_log=saved_val_steps,

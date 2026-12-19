@@ -44,6 +44,7 @@ def test_eval_without_load_warning(eval_val, load_val, expect_warning):
     mock_args = MagicMock()
     mock_args.eval = eval_val
     mock_args.load = load_val
+    mock_args.load_training_state = False
     mock_args.config_path = "dummy.yaml"
     mock_args.val_steps_to_log = []
     mock_args.train_steps_to_log = []
@@ -77,6 +78,7 @@ def test_create_gif_forwarded_to_forecasting_module():
     mock_args = MagicMock()
     mock_args.eval = None
     mock_args.load = None
+    mock_args.load_training_state = False
     mock_args.config_path = "dummy.yaml"
     mock_args.val_steps_to_log = [1]
     mock_args.train_steps_to_log = [2]

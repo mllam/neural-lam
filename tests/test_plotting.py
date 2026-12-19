@@ -466,7 +466,6 @@ def model_and_batch(tmp_path, time_step, time_unit, dummy_graph_dir):
     class ModelArgs:
         output_std = False
         loss = "mse"
-        restore_opt = False
         n_example_pred = 2
         create_gif = False
         graph = "1level"
@@ -521,7 +520,6 @@ def model_and_batch(tmp_path, time_step, time_unit, dummy_graph_dir):
         forecaster=forecaster,
         config=config,
         datastore=datastore,
-        restore_opt=args.restore_opt,
         n_example_pred=args.n_example_pred,
         val_steps_to_log=args.val_steps_to_log,
         metrics_watch=args.metrics_watch,
@@ -734,7 +732,6 @@ def _build_metrics_watch_module(datastore, config):
         config=config,
         datastore=datastore,
         lr=1.0e-3,
-        restore_opt=False,
         n_example_pred=1,
         val_steps_to_log=[1, 2],
         metrics_watch=["val_rmse"],
@@ -914,7 +911,6 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
         config=config,
         datastore=datastore,
         lr=1.0e-3,
-        restore_opt=False,
         n_example_pred=0,
         val_steps_to_log=[100, -1, 0, 1, 2],
     )

@@ -435,12 +435,14 @@ def build_parser() -> ArgumentParser:
     runtime_group.add_argument(
         "--load",
         type=str,
-        help="Path to load model parameters from",
+        help="Path to checkpoint to load model weights from",
     )
     runtime_group.add_argument(
-        "--restore_opt",
+        "--load_training_state",
         action="store_true",
-        help="If optimizer state should be restored with model",
+        help="Resume the training run saved in --load: also restore the "
+        "optimizer (including its learning rate) and epoch counter. "
+        "--epochs then includes the epochs already trained",
     )
 
     # Model architecture
@@ -760,6 +762,8 @@ def fit(
 
     Training and evaluation use the current run configuration. When loading
     a checkpoint, use architecture settings that match its saved weights.
+    Training from a checkpoint only loads its weights and starts a new run,
+    unless ``train_config.load_training_state`` is set.
 
     Parameters
     ----------
@@ -837,6 +841,12 @@ def fit(
     if train_config.eval and not train_config.load:
         logger.warning(
             "Evaluation (--eval) without --load: no checkpoint will be loaded.",
+        )
+
+    if train_config.load_training_state and not train_config.load:
+        raise ValueError(
+            "--load_training_state requires a checkpoint to resume from. "
+            "Set --load."
         )
 
     random_run_id = random.randint(0, 9999)
@@ -921,13 +931,12 @@ def fit(
         hparams, config, datastore, predictor
     )
 
-    model = module_class(
+    module_kwargs.update(
         forecaster=forecaster,
         config=config,
         datastore=datastore,
         datastore_boundary=datastore_boundary,
         lr=train_config.lr,
-        restore_opt=train_config.restore_opt,
         n_example_pred=train_config.n_example_pred,
         create_gif=train_config.create_gif,
         val_steps_to_log=train_config.val_steps_to_log,
@@ -935,8 +944,19 @@ def fit(
         metrics_watch=train_config.metrics_watch,
         var_leads_metrics_watch=train_config.var_leads_metrics_watch,
         args=hparams,
-        **module_kwargs,
     )
+    if (
+        train_config.load
+        and not train_config.eval
+        and not train_config.load_training_state
+    ):
+        # Passing every setting explicitly makes the current run's settings
+        # take precedence over the ones saved in the checkpoint.
+        model = module_class.load_from_checkpoint(
+            train_config.load, map_location="cpu", **module_kwargs
+        )
+    else:
+        model = module_class(**module_kwargs)
 
     prefix = f"eval-{train_config.eval}-" if train_config.eval else "train-"
     if logging_config.logger_run_name:
@@ -1024,14 +1044,21 @@ def fit(
         )
         checkpoint_path = train_config.load
     else:
+        # Lightning restores the full training state from ckpt_path
         trainer.fit(
             model=model,
             datamodule=data_module,
-            ckpt_path=train_config.load,
+            ckpt_path=(
+                train_config.load if train_config.load_training_state else None
+            ),
         )
-        checkpoint_path = (
-            val_checkpoint.best_model_path or latest_checkpoint.best_model_path
-        )
+        # A resumed callback still points to the checkpoint of the previous run
+        # until it saves one itself, so skip paths outside this run.
+        checkpoint_path = None
+        for callback in (latest_checkpoint, val_checkpoint):
+            path = callback.best_model_path
+            if path and Path(path).parent == Path(str(callback.dirpath)):
+                checkpoint_path = path
 
     # Close the W&B run so a later train/evaluate call in the same Python
     # session (e.g. a notebook) starts a new run instead of reusing this one.
