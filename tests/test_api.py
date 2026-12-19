@@ -197,6 +197,11 @@ def test_config_parity(monkeypatch, tmp_path):
         assert a == p
 
 
+def test_train_rejects_output_std_with_default_loss():
+    with pytest.raises(ValueError, match="--output_std.*wmse"):
+        api.train(output_std=True)
+
+
 def test_fit_config_datastore_validation():
     """Verify config and datastore must be provided together or via path."""
     ds = DummyDatastore(n_grid_points=25, n_timesteps=5)

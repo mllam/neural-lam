@@ -105,6 +105,7 @@ def build_config(datastore):
 def run_simple_training(
     datastore,
     set_output_std,
+    loss="mse",
     sanity_check=False,
     metrics_watch=None,
     var_leads_metrics_watch=None,
@@ -119,6 +120,8 @@ def run_simple_training(
         Datastore to load data from for training
     set_output_std : bool
         If --output_std should be set during training
+    loss : str, default "mse"
+        Loss to train with
     sanity_check : bool, default False
         Whether to run Lightning's sanity validation steps before training.
     datastore_boundary : BaseDatastore, optional
@@ -166,7 +169,7 @@ def run_simple_training(
         output_clamping_upper=config.training.output_clamping.upper,
     )
     forecaster = DeterministicARForecaster(
-        predictor, datastore, config=config, loss="mse"
+        predictor, datastore, config=config, loss=loss
     )
 
     model = DeterministicForecastingModule(
@@ -208,7 +211,7 @@ def test_training(datastore_name):
 @pytest.mark.requires_real_data
 def test_training_output_std():
     datastore = init_datastore_example("mdp")  # Test only with mdp datastore
-    run_simple_training(datastore, set_output_std=True)
+    run_simple_training(datastore, set_output_std=True, loss="nll")
 
 
 @pytest.mark.requires_training

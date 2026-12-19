@@ -24,7 +24,7 @@ from lightning_fabric.utilities import seed
 from loguru import logger
 
 # Local
-from . import utils
+from . import metrics, utils
 from .config import (
     ComputeConfig,
     DataConfig,
@@ -479,7 +479,8 @@ def build_parser() -> ArgumentParser:
         "--output_std",
         action="store_true",
         help="If models should additionally output std.-dev. per "
-        "output dimensions",
+        "output dimensions. Training a deterministic model with this requires "
+        f"--loss to be one of: {', '.join(metrics.OUTPUT_STD_METRICS)}",
     )
     arch_group.add_argument(
         "--g2m_gnn_type",
@@ -574,8 +575,9 @@ def build_parser() -> ArgumentParser:
     )
     train_group.add_argument(
         "--loss",
-        type=str,
+        type=str.lower,
         default="wmse",
+        choices=list(metrics.DETERMINISTIC_METRICS),
         help="Deterministic loss function, see metrics.py. Graph-EFM uses "
         "a Gaussian likelihood with --kl_beta and --crps_weight.",
     )
@@ -787,6 +789,13 @@ def fit(
     -------
     Run
         Object containing paths to run outputs and saved checkpoints.
+
+    Raises
+    ------
+    ValueError
+        If the run configuration is inconsistent, e.g. when training a
+        deterministic model with ``output_std`` and a loss that can not train
+        a predicted standard deviation.
     """
     if train_config.val_interval < 1:
         raise ValueError(
@@ -832,6 +841,25 @@ def fit(
         raise ValueError(
             "metrics_watch and var_leads_metrics_watch must be set together, "
             f"but {missing} is not set."
+        )
+
+    # Graph-EFM trains on a Gaussian likelihood and ignores --loss. Evaluation
+    # only reports the loss, so any choice is valid there.
+    if (
+        model_config.output_std
+        and not train_config.eval
+        and not issubclass(
+            MODELS[model_config.model], (GraphEFM, GraphEFMMultiScale)
+        )
+        and not metrics.supports_output_std(
+            metrics.get_metric(train_config.loss)
+        )
+    ):
+        raise ValueError(
+            "Training with --output_std requires a loss that incorporates "
+            f"predicted std-dev. The current choice of {train_config.loss} "
+            "does not. Supported losses: "
+            f"{', '.join(metrics.OUTPUT_STD_METRICS)}."
         )
 
     if train_config.eval and not train_config.load:

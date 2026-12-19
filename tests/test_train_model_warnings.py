@@ -52,6 +52,7 @@ def test_eval_without_load_warning(eval_val, load_val, expect_warning):
     mock_args.ar_steps_eval = 10
     mock_args.ar_steps_train = 10
     mock_args.val_interval = 1
+    mock_args.output_std = False
 
     with patch(
         "neural_lam.train_model.ArgumentParser.parse_args",
@@ -86,6 +87,7 @@ def test_create_gif_forwarded_to_forecasting_module():
     mock_args.ar_steps_train = 10
     mock_args.val_interval = 1
     mock_args.create_gif = True
+    mock_args.output_std = False
     mock_args.devices = ["auto"]
     mock_args.model = "graph_lam"
 
@@ -190,6 +192,41 @@ def test_steps_to_log_validation(cli_args, match_err):
                 ["--config_path", "dummy.yaml", "--ar_steps_train", "10"]
                 + cli_args
             )
+
+
+@pytest.mark.parametrize("loss", ["mse", "mae", "wmse", "wmae"])
+def test_output_std_rejects_incompatible_loss_before_loading_data(loss):
+    with (
+        patch("neural_lam.train_model.load_config_and_datastore") as load,
+        pytest.raises(
+            ValueError, match=rf"--output_std.*{loss}.*nll.*crps_gauss"
+        ),
+    ):
+        main(["--config_path", "dummy.yaml", "--output_std", "--loss", loss])
+    load.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--loss", "NLL"],
+        ["--loss", "crps_gauss"],
+        ["--eval", "test", "--load", "model.ckpt"],
+        ["--eval", "val"],
+        ["--model", "graph_efm"],
+        ["--model", "graph_efm_ms"],
+    ],
+)
+def test_output_std_allows_compatible_training_and_evaluation(args):
+    with (
+        patch(
+            "neural_lam.train_model.load_config_and_datastore",
+            side_effect=SystemExit(0),
+        ) as load,
+        pytest.raises(SystemExit, match="0"),
+    ):
+        main(["--config_path", "dummy.yaml", "--output_std", *args])
+    load.assert_called_once()
 
 
 def make_args(**overrides):

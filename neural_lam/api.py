@@ -108,6 +108,8 @@ def train(
         Aggregation method ("sum" or "mean").
     output_std : bool, default False
         Whether the model should additionally output predicted std dev.
+        Training a deterministic model with this requires ``loss`` to be
+        ``"nll"`` or ``"crps_gauss"``.
     g2m_gnn_type : str, default "InteractionNet"
         GNN layer type for grid-to-mesh encoding.
     m2g_gnn_type : str, default "InteractionNet"
