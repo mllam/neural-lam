@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Make `--load` load only model weights when training; resuming a run is now
   done with `--load_training_state`, which replaces `--restore_opt`
-  [\#240](https://github.com/mllam/neural-lam/pull/240) @Mani212005 @kshirajahere
+  [\#951](https://github.com/mllam/neural-lam/pull/951) @Mani212005 @kshirajahere
 
 - Rename the `InteractionNet` and `PropagationNet` parameter `input_dim` to
   `feature_dim` to reflect that it defines both input and output representation
