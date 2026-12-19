@@ -359,6 +359,37 @@ def _get_annotation_text_color(
     return "white" if luminance < 0.5 else "black"
 
 
+def _point_spacing(
+    triangles: np.ndarray, triangle_sizes: np.ndarray, num_points: int
+) -> np.ndarray:
+    """
+    Take the median size of the triangles around each point.
+
+    Parameters
+    ----------
+    triangles : np.ndarray
+        Point indices of the corners. Shape ``(num_triangles, 3)``.
+    triangle_sizes : np.ndarray
+        Size of each triangle, as a length. Shape ``(num_triangles,)``.
+    num_points : int
+        Number of points that were triangulated.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(num_points,)``, NaN for points in no triangle.
+    """
+    node_index = triangles.ravel()
+    sizes = np.repeat(triangle_sizes, 3)
+    order = np.lexsort((sizes, node_index))
+    num_around = np.bincount(node_index, minlength=num_points)
+    first = np.cumsum(num_around) - num_around
+    used = num_around > 0
+    spacing = np.full(num_points, np.nan)
+    spacing[used] = sizes[order][(first + num_around // 2)[used]]
+    return spacing
+
+
 def _triangulate_points(xy: np.ndarray) -> matplotlib.tri.Triangulation:
     """
     Triangulate scattered grid points, leaving out gaps between them.
@@ -380,26 +411,34 @@ def _triangulate_points(xy: np.ndarray) -> matplotlib.tri.Triangulation:
         The triangulation, with triangles outside the domain masked.
     """
     triangulation = matplotlib.tri.Triangulation(xy[:, 0], xy[:, 1])
-    corners = xy[triangulation.triangles]  # (num_triangles, 3, 2)
-    edge_lengths = np.linalg.norm(
-        corners - np.roll(corners, shift=-1, axis=1), axis=-1
-    )  # (num_triangles, 3), edge i goes from corner i to corner i+1
+    triangles = triangulation.triangles
+    corners = xy[triangles]  # (num_triangles, 3, 2)
+    shortest, middle, longest = np.sort(
+        np.linalg.norm(corners - np.roll(corners, shift=-1, axis=1), axis=-1),
+        axis=1,
+    ).T
 
     # The shortest edge of each triangle around a point is not stretched by a
     # nearby gap, so the median of these is the spacing at that point
-    node_index = triangulation.triangles.ravel()
-    shortest = np.repeat(edge_lengths.min(axis=1), 3)
-    order = np.lexsort((shortest, node_index))
-    num_triangles = np.bincount(node_index, minlength=len(xy))
-    first = np.cumsum(num_triangles) - num_triangles
-    used = num_triangles > 0
-    spacing = np.full(len(xy), np.nan)
-    spacing[used] = shortest[order][(first + num_triangles // 2)[used]]
-
-    max_spacing = spacing[triangulation.triangles].max(axis=1)
-    triangulation.set_mask(
-        edge_lengths.max(axis=1) > _MAX_TRIANGLE_EDGE_RATIO * max_spacing
+    spacing = _point_spacing(triangles, shortest, len(xy))
+    is_drawn = longest <= _MAX_TRIANGLE_EDGE_RATIO * spacing[triangles].max(
+        axis=1
     )
+
+    # Where points are much closer together in one direction than in the other,
+    # the shortest edges only give the smaller spacing, and every triangle looks
+    # like it spans a gap. The middle edges give the larger spacing. They are
+    # stretched by real gaps, so only use them between points that are all left
+    # out, and only if all of them have a spacing that large. A single point far
+    # away from the others then stays on its own.
+    is_left_out = ~np.isin(np.arange(len(xy)), triangles[is_drawn])
+    larger_spacing = _point_spacing(triangles, middle, len(xy))
+    is_drawn |= is_left_out[triangles].all(axis=1) & (
+        longest
+        <= _MAX_TRIANGLE_EDGE_RATIO * larger_spacing[triangles].min(axis=1)
+    )
+
+    triangulation.set_mask(~is_drawn)
     return triangulation
 
 
@@ -435,6 +474,7 @@ def _draw_field(
     ax: GeoAxes,
     values: np.ndarray,
     datastore: BaseDatastore,
+    any_corner: bool = False,
     **kwargs: Any,
 ) -> matplotlib.collections.Collection:
     """
@@ -449,6 +489,10 @@ def _draw_field(
         left out.
     datastore : BaseDatastore
         The datastore containing metadata about the grid.
+    any_corner : bool
+        Draw a triangle if any of its corners has a value, coloured by the
+        largest one, instead of only if all of them do. Makes no difference on
+        a rectilinear grid.
     **kwargs
         Colour options passed on to matplotlib.
 
@@ -457,11 +501,19 @@ def _draw_field(
     matplotlib.collections.Collection
         Grid cells from ``pcolormesh`` on a rectilinear grid, otherwise
         triangles between neighbouring points from ``tripcolor``. A triangle
-        is coloured by the mean of its corners.
+        is coloured by the mean of its corners, unless `any_corner` is set.
     """
     if not datastore.is_on_rectilinear_grid:
+        triangulation = _triangulate_grid(datastore, ax.projection)
+        corner_values = values[triangulation.triangles]
         return ax.tripcolor(
-            _triangulate_grid(datastore, ax.projection), values, **kwargs
+            triangulation,
+            facecolors=(
+                np.fmax.reduce(corner_values, axis=1)
+                if any_corner
+                else corner_values.mean(axis=1)
+            ),
+            **kwargs,
         )
 
     lons_lats = datastore.get_lat_lon("state")
@@ -550,6 +602,9 @@ def plot_on_axis(
             ax,
             overlay,
             datastore,
+            # Also fade triangles between boundary and interior points, so
+            # that only those with all corners in the interior are left
+            any_corner=True,
             cmap=matplotlib.colors.ListedColormap([(1, 1, 1, boundary_alpha)]),
         )
 

@@ -148,9 +148,14 @@ class MDPDatastore(BaseDatastore):
         ]
         # `rename` maps a single dimension of grid points, e.g. the cells of an
         # unstructured mesh, so there are no x/y dimensions to unstack onto
-        self._has_native_grid_index = all(
-            mapping.method == "rename" for mapping in grid_mappings
-        )
+        is_renamed = [mapping.method == "rename" for mapping in grid_mappings]
+        if any(is_renamed) and not all(is_renamed):
+            raise ValueError(
+                "Either all or none of the inputs must map `grid_index` with "
+                "`method: rename`, got "
+                f"{[mapping.method for mapping in grid_mappings]}."
+            )
+        self._has_native_grid_index = all(is_renamed)
         if self._has_native_grid_index:
             self.spatial_coordinates = (  # ty: ignore[invalid-assignment]
                 self._find_point_coordinates()

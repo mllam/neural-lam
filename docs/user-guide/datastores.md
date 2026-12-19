@@ -143,6 +143,7 @@ For example:
 python -m mllam_data_prep data/danra.datastore.yaml --dask-distributed-local-core-fraction 0.5
 ```
 
+(irregular-grids)=
 #### Irregular grids
 
 `MDPDatastore` also handles grid points that are not on a rectilinear grid, such as the cells of an icosahedral or ocean model, or a set of stations.

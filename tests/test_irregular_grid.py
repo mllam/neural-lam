@@ -6,6 +6,7 @@ with a single `cell` dimension, so nothing is downloaded. They still carry the
 """
 
 # Standard library
+import os
 from pathlib import Path
 
 # Third-party
@@ -263,6 +264,21 @@ def test_boundary_width_needs_rectilinear_grid(config_path):
     assert not mask.any()
 
 
+def test_mixed_grid_mappings_raise(config_path):
+    """`rename` on some inputs and `stack` on others is refused, also if the
+    renamed input comes first."""
+    MDPDatastore(config_path)  # creates the dataset
+    modified = config_path.stat().st_mtime
+    config = yaml.safe_load(config_path.read_text())
+    config["inputs"]["static"]["dim_mapping"]["grid_index"] = dict(
+        method="stack", dims=["x", "y"]
+    )
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False))
+    os.utime(config_path, (modified, modified))  # keep using the dataset
+    with pytest.raises(ValueError, match="all or none of the inputs"):
+        MDPDatastore(config_path)
+
+
 @pytest.mark.parametrize(
     "values, dims, message",
     [
@@ -375,6 +391,34 @@ def test_plot_values_belong_to_their_points(datastore):
         _scattered_points()[corners, 0].mean(axis=1),
         rtol=1e-6,
     )
+    plt.close(fig)
+
+
+def test_boundary_overlay_covers_thin_boundary(datastore):
+    """The overlay fades every triangle touching the boundary, i.e. all those
+    that `plot_spatial_error` leaves out, even if the boundary is one point
+    wide."""
+    is_boundary = np.zeros(N_POINTS, dtype=int)
+    is_boundary[[3, 50, 120]] = 1  # isolated, so in no triangle together
+    datastore.__dict__["boundary_mask"] = datastore.boundary_mask.copy(
+        data=is_boundary
+    )
+    da = datastore.get_dataarray("state", split="train").isel(
+        time=0, state_feature=0
+    )
+    fig, ax = plt.subplots(
+        subplot_kw={"projection": datastore.coords_projection}
+    )
+    interior_values = np.where(is_boundary == 1, np.nan, da.values)
+    vis.plot_on_axis(ax, da, datastore, boundary_alpha=0.7)
+    _, overlay = _trimeshes(fig)
+    vis.plot_on_axis(ax, da.copy(data=interior_values), datastore)
+    interior_mesh = _trimeshes(fig)[-1]
+
+    is_faded = np.isfinite(np.ma.filled(overlay.get_array(), np.nan))
+    is_drawn = np.isfinite(np.ma.filled(interior_mesh.get_array(), np.nan))
+    assert is_faded.any()
+    np.testing.assert_array_equal(is_faded, ~is_drawn)
     plt.close(fig)
 
 
