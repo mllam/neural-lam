@@ -356,9 +356,10 @@ class TrainRunConfig:
     var_leads_metrics_watch : dict of {int: list of int}, default {}
         Mapping from variable index to list of watched rollout steps.
     load : str or None, default None
-        Checkpoint path to load.
-    restore_opt : bool, default False
-        Whether to restore optimizer state from checkpoint.
+        Path to checkpoint to load model weights from.
+    load_training_state : bool, default False
+        Whether to resume the training run saved in ``load`` instead of only
+        loading its weights.
     eval : str or None, default None
         Evaluation split name ("val", "test") or None if training.
     n_example_pred : int, default 1
@@ -396,7 +397,7 @@ class TrainRunConfig:
         default_factory=dict
     )
     load: str | None = None
-    restore_opt: bool = False
+    load_training_state: bool = False
     eval: str | None = None
     n_example_pred: int = 1
     create_gif: bool = False

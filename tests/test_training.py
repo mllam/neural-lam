@@ -175,7 +175,6 @@ def run_simple_training(
         datastore=datastore,
         datastore_boundary=datastore_boundary,
         lr=1.0e-3,
-        restore_opt=False,
         n_example_pred=1,
         val_steps_to_log=[1, 3],
         metrics_watch=metrics_watch,
@@ -380,7 +379,6 @@ def test_test_step_excludes_boundary_from_spatial_loss(tmp_path):
         config=config,
         datastore=datastore,
         lr=1.0e-3,
-        restore_opt=False,
         n_example_pred=0,  # skip example plotting, not what is under test
         val_steps_to_log=[1],
     )

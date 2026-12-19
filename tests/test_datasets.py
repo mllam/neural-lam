@@ -180,7 +180,6 @@ def test_single_batch(datastore_name, split):
     class ModelArgs:
         output_std = False
         loss = "mse"
-        restore_opt = False
         n_example_pred = 1
         graph = graph_name
         hidden_dim = 4
@@ -250,7 +249,6 @@ def test_single_batch(datastore_name, split):
         forecaster=forecaster,
         config=config,
         datastore=datastore,
-        restore_opt=args.restore_opt,
         n_example_pred=args.n_example_pred,
         val_steps_to_log=args.val_steps_to_log,
         metrics_watch=args.metrics_watch,

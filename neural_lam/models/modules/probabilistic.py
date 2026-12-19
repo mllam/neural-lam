@@ -42,7 +42,6 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
         eval_ensemble_size: int,
         datastore_boundary: BaseDatastore | None = None,
         lr: float = 1e-3,
-        restore_opt: bool = False,
         n_example_pred: int = 1,
         create_gif: bool = False,
         val_steps_to_log: list[int] | None = None,
@@ -74,8 +73,6 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
             statistics.
         lr : float, default 1e-3
             Learning rate for the optimizer.
-        restore_opt : bool, default False
-            Whether to restore optimizer state from checkpoint.
         n_example_pred : int, default 1
             Number of example predictions to plot during testing. Unused
             here, since ``test_step`` plots no examples.
@@ -111,7 +108,6 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
             datastore=datastore,
             datastore_boundary=datastore_boundary,
             lr=lr,
-            restore_opt=restore_opt,
             n_example_pred=n_example_pred,
             create_gif=create_gif,
             val_steps_to_log=val_steps_to_log,

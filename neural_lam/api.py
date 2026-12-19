@@ -32,7 +32,7 @@ def train(
     devices: int | str | list[int] | list[str] | None = None,
     precision: str | int = 32,
     load: str | None = None,
-    restore_opt: bool = False,
+    load_training_state: bool = False,
     graph: str = "multiscale",
     hidden_dim: int = 64,
     hidden_layers: int = 1,
@@ -93,9 +93,12 @@ def train(
     precision : str or int, default 32
         Numerical precision (32, 16, or "bf16").
     load : str or None, optional
-        Path to checkpoint to resume training from.
-    restore_opt : bool, default False
-        Whether to restore optimizer state when loading checkpoint.
+        Path to checkpoint to load model weights from. Training itself starts
+        from scratch unless ``load_training_state`` is set.
+    load_training_state : bool, default False
+        Whether to resume the training run saved in ``load``, restoring the
+        optimizer, learning rate and epoch counter along with the weights.
+        ``epochs`` then includes the epochs already trained.
     graph : str, default "multiscale"
         Name of the graph to load from the datastore graph directory.
     hidden_dim : int, default 64
@@ -226,7 +229,7 @@ def train(
         metrics_watch=metrics_watch,
         var_leads_metrics_watch=var_leads,
         load=load,
-        restore_opt=restore_opt,
+        load_training_state=load_training_state,
         eval=eval,
         n_example_pred=n_example_pred,
         create_gif=create_gif,
@@ -362,7 +365,7 @@ def evaluate(
         metrics_watch=metrics_watch,
         var_leads_metrics_watch=var_leads,
         load=load,
-        restore_opt=False,
+        load_training_state=False,
         eval=eval,
         n_example_pred=n_example_pred,
         create_gif=create_gif,

@@ -117,6 +117,7 @@ def test_persistence_training_error():
     mock_args = MagicMock()
     mock_args.eval = None  # training mode
     mock_args.load = None
+    mock_args.load_training_state = False
     mock_args.config_path = "dummy.yaml"
     mock_args.val_steps_to_log = []
     mock_args.metrics_watch = []

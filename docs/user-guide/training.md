@@ -97,18 +97,17 @@ A starting curriculum is the hierarchical MEPS schedule from
 | Extend lead time | 100 | 5e-4 | 6 | 1 | 1e6 |
 
 Tune these weights for your dataset and observation scales. To change stage,
-load the previous checkpoint and set the new objective and rollout options:
+load the weights of the previous checkpoint and set the new objective and
+rollout options:
 
 ```bash
 python -m neural_lam.train_model --config_path <config> \
   --model graph_efm --graph hierarchical --load <warmup.ckpt> \
-  --kl_beta 1 --crps_weight 0 --ar_steps_train 1 --lr 1e-3 --epochs 400
+  --kl_beta 1 --crps_weight 0 --ar_steps_train 1 --lr 1e-3 --epochs 100
 ```
 
-Repeat the checkpoint's non-default architecture options when using
-`--load`. Set `--epochs` to the cumulative target (400 after the first
-two stages above). Omit `--restore_opt` when starting a new stage with
-a different learning rate.
+Each stage is a new run, so `--epochs` is the number of epochs in that stage.
+See [](#training-from-a-checkpoint) for which options to repeat.
 
 ### Persistence
 
@@ -116,6 +115,28 @@ A trivial baseline model that returns the previous state unchanged at each step 
 Since it has no learnable parameters, it must be evaluated directly without training (e.g. `--eval val` or `--eval test`).
 
 Checkpoint files for our models trained on the MEPS data are available upon request.
+
+(training-from-a-checkpoint)=
+### Training from a checkpoint
+
+There are two ways to continue from a checkpoint. In both cases, repeat the architecture options the checkpoint was trained with.
+
+| Options | Restored from the checkpoint | Meaning of `--epochs` |
+| --- | --- | --- |
+| `--load <ckpt>` | Model weights | Epochs to train in the new run |
+| `--load <ckpt> --load_training_state` | Model weights, optimizer, learning rate and epoch counter | Total, including the epochs already trained |
+
+Use `--load` alone to start a new run from trained weights, for example to fine-tune with longer rollouts or a different learning rate or loss.
+Add `--load_training_state` to resume an interrupted run. `last.ckpt` is saved after every epoch, so a 200 epoch run that was stopped can be completed with:
+
+```bash
+python -m neural_lam.train_model --config_path <config> \
+  --model graph_lam --graph multiscale --epochs 200 \
+  --load runs/<run-name>/checkpoints/last.ckpt --load_training_state
+```
+
+The learning rate then comes from the checkpoint, so `--lr` has no effect.
+The resumed run gets its own directory, where `min_val_loss.ckpt` is the best checkpoint since resuming. To continue in the directory of the old run and keep comparing against its best validation loss, set the same `--logger_run_name` and `--runs_root`. Add `--wandb_id` to also continue the same W&B run.
 
 ### High Performance Computing
 
