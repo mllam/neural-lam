@@ -117,8 +117,9 @@ There are currently two different datastores implemented in the codebase:
 
 If neither of these options fit your need you can create your own datastore by subclassing the `neural_lam.datastore.BaseDatastore` class and implementing the abstract methods.
 
-Datastores whose grid points form a complete 2D `x`/`y` rectilinear grid (the spacing need not be uniform) set `is_on_rectilinear_grid` to `True` and implement `grid_shape_state`.
+Datastores whose grid points form a complete 2D `x`/`y` rectilinear grid (the spacing need not be uniform) set `is_on_rectilinear_grid` to `True` and implement `rectilinear_grid_shape`.
 This can depend on the data, e.g. a domain-cropped `MDPDatastore` is not on a rectilinear grid.
+Grid points do not have to form such a grid, see [irregular grids](#irregular-grids).
 
 
 ### MDP (mllam-data-prep) Datastore - `MDPDatastore`
@@ -141,6 +142,44 @@ For example:
 ```bash
 python -m mllam_data_prep data/danra.datastore.yaml --dask-distributed-local-core-fraction 0.5
 ```
+
+#### Irregular grids
+
+`MDPDatastore` also handles grid points that are not on a rectilinear grid, such as the cells of an icosahedral or ocean model, or a set of stations.
+Neural-LAM treats these as a set of points: the mesh graph is built from their positions, and plots are drawn on a triangulation of them.
+
+If the source dataset has a single dimension for its grid points, here `cell`, map it to `grid_index` with `method: rename` for every input in the datastore configuration:
+
+```yaml
+dim_mapping:
+  grid_index:
+    method: rename
+    dim: cell
+```
+
+The position of each point must be given by coordinates along that dimension named `x` and `y`, `longitude` and `latitude`, or `lon` and `lat`.
+They are looked up in that order, and have to be in the projection given under `extra` in the same file.
+
+There are three differences to a rectilinear grid:
+
+- **Boundary:** `n_boundary_points` counts grid points from the edge of a rectilinear grid, so it has to be set to 0 unless the dataset contains a mask.
+  To choose the boundary points yourself, create the dataset with `python -m mllam_data_prep` and add a 0/1 `boundary_mask` variable to it, where 1 marks boundary points.
+  This variable is also used on rectilinear grids, instead of `n_boundary_points`.
+
+  ```python
+  import xarray as xr
+
+  path = "data/ocean.datastore.zarr"
+  ds = xr.open_zarr(path)
+  # e.g. an open boundary in the west
+  mask = (ds.x.values < 10_000).astype(int)
+  xr.Dataset({"boundary_mask": ("grid_index", mask)}).to_zarr(path, mode="a")
+  ```
+
+- **Graphs:** use `python -m neural_lam.create_graph_with_wmg`, since `neural_lam.create_graph` needs a rectilinear grid.
+  The default mesh spacing assumes evenly spread points that fill their bounding box.
+  Set `--mesh_node_distance` if that is not the case.
+- **Plots:** triangles much longer than the distance between neighbouring points are left out, so that holes and the area outside a coastline stay empty.
 
 ### NpyFiles MEPS Datastore - `NpyFilesDatastoreMEPS`
 

@@ -991,3 +991,45 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     assert len(model.spatial_loss_maps) == 0
 
     plt.close("all")
+
+
+def _scattered_points(n_points, seed=0):
+    """Random positions in the unit square, shape (n_points, 2)."""
+    return np.random.default_rng(seed).uniform(size=(n_points, 2))
+
+
+def _drawn_triangles(xy):
+    """Point indices of the triangles drawn, shape (num_triangles, 3)."""
+    return vis._triangulate_points(xy).get_masked_triangles()
+
+
+def test_triangulation_draws_every_point():
+    """Uneven spacing alone does not leave points out."""
+    xy = _scattered_points(3000)
+    assert np.unique(_drawn_triangles(xy)).size == len(xy)
+
+
+def test_triangulation_leaves_out_gaps():
+    """A hole and a concave corner stay empty, all points are drawn."""
+    xy = _scattered_points(3000)
+    centre, radius = np.array([0.3, 0.3]), 0.15
+    in_hole = np.linalg.norm(xy - centre, axis=1) < radius
+    in_corner = (xy > 0.6).all(axis=1)
+    xy = xy[~in_hole & ~in_corner]
+
+    triangles = _drawn_triangles(xy)
+    assert np.unique(triangles).size == len(xy)
+    centres = xy[triangles].mean(axis=1)
+    assert (np.linalg.norm(centres - centre, axis=1) > 0.75 * radius).all()
+    assert not (centres > 0.7).all(axis=1).any()
+
+
+def test_triangulation_keeps_coarse_part_of_refined_grid():
+    """The spacing is local, so a fine region does not hide a coarse one."""
+    coarse = _scattered_points(300)
+    fine = _scattered_points(5000, seed=1) * 0.2 + 0.4
+    coarse = coarse[~((coarse > 0.4) & (coarse < 0.6)).all(axis=1)]
+
+    drawn = np.unique(_drawn_triangles(np.concatenate([coarse, fine])))
+    assert np.isin(np.arange(len(coarse)), drawn).mean() > 0.97
+    assert np.isin(np.arange(len(fine)) + len(coarse), drawn).mean() > 0.99

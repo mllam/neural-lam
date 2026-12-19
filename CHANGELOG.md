@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support irregular state grids in `MDPDatastore`, graph creation and
+  evaluation plots, and read the boundary from a `boundary_mask` variable in
+  the dataset if there is one [\#PRNUM](https://github.com/mllam/neural-lam/pull/PRNUM) @kshirajahere
+
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 
