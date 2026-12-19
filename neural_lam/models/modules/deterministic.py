@@ -240,7 +240,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
         self,
         batch: Batch,
         batch_idx: int,
-    ) -> None:
+    ) -> dict[str, torch.Tensor | None]:
         """
         Perform a single test step.
 
@@ -250,6 +250,11 @@ class DeterministicForecastingModule(BaseForecastingModule):
             The batch of data.
         batch_idx : int
             The index of the batch.
+
+        Returns
+        -------
+        dict
+            The `prediction` and its `pred_std`, see the base class.
         """
         prediction, target_states, pred_std, time_step_loss = (
             self._compute_prediction_and_loss(batch)
@@ -308,6 +313,8 @@ class DeterministicForecastingModule(BaseForecastingModule):
                 prediction=prediction,
                 split="test",
             )
+
+        return {"prediction": prediction, "pred_std": pred_std}
 
     def on_test_epoch_end(self) -> None:
         """

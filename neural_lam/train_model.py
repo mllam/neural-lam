@@ -40,6 +40,7 @@ from .config import (
     load_config_and_datastore,
 )
 from .datastore.base import BaseDatastore
+from .forecast_writer import ForecastZarrWriter
 from .gnn_layers import GNN_TYPES
 from .models import (
     MODELS,
@@ -632,6 +633,13 @@ def build_parser() -> ArgumentParser:
         help="If set, create GIF animations from prediction PNG frames and "
         "save to disk. PNGs are always created and logged to wandb/mlflow.",
     )
+    eval_group.add_argument(
+        "--save_eval_to_zarr_path",
+        type=str,
+        default=None,
+        help="Write all forecasts made during evaluation, in physical units, "
+        "to a new zarr dataset at this path. Requires --eval.",
+    )
 
     # Logger Settings
     logger_group = parser.add_argument_group("Logger Settings")
@@ -839,6 +847,17 @@ def fit(
             "Evaluation (--eval) without --load: no checkpoint will be loaded.",
         )
 
+    forecast_writers = []
+    if train_config.save_eval_to_zarr_path is not None:
+        if not train_config.eval:
+            raise ValueError(
+                "Forecasts are only written during evaluation. Use "
+                "--save_eval_to_zarr_path together with --eval."
+            )
+        forecast_writers.append(
+            ForecastZarrWriter(train_config.save_eval_to_zarr_path)
+        )
+
     random_run_id = random.randint(0, 9999)
     seed.seed_everything(compute_config.seed, workers=True)
 
@@ -1004,7 +1023,7 @@ def fit(
         devices=devices,
         logger=training_logger,
         log_every_n_steps=1,
-        callbacks=[val_checkpoint, latest_checkpoint],
+        callbacks=[val_checkpoint, latest_checkpoint, *forecast_writers],
         check_val_every_n_epoch=train_config.val_interval,
         precision=cast("Any", compute_config.precision),
         num_sanity_val_steps=train_config.num_sanity_val_steps,
