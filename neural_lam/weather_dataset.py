@@ -255,6 +255,12 @@ class WeatherDataset(torch.utils.data.Dataset):
         # check that with the provided data-arrays and ar_steps that we have a
         # non-zero amount of samples
         if self.__len__() <= 0 and self.da_state is not None:
+            if self.datastore.is_forecast:
+                raise ValueError(
+                    "The provided forecast datastore provides 0 "
+                    f"`analysis_time` launches in the `{split}` split, so no "
+                    "samples can be created."
+                )
             remedies = (
                 "the number of autoregressive steps (`ar_steps`) and/or the "
                 "forcing window size (`num_past_forcing_steps` and "

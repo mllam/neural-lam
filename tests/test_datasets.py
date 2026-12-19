@@ -635,3 +635,13 @@ def test_boundary_datastore_example_shapes():
     # The boundary crops the interior in time, the last sample's boundary
     # window must still be in range
     dataset[len(dataset) - 1]
+
+
+def test_forecast_dataset_empty_analysis_times_raises_value_error():
+    datastore = EnsembleDummyDatastore(
+        is_forecast=True,
+        n_analysis_times=0,
+        n_forecast_steps=6,
+    )
+    with pytest.raises(ValueError, match="analysis_time"):
+        WeatherDataset(datastore=datastore, split="train", ar_steps=1)
