@@ -1,9 +1,11 @@
 # Third-party
 import pytest
 import torch
+from torch.utils.data import DataLoader
 
 # First-party
 from neural_lam import config as nlconfig
+from neural_lam.batch import ForecastBatch
 from neural_lam.models import (
     DeterministicARForecaster,
     DeterministicForecastingModule,
@@ -67,7 +69,14 @@ def test_on_after_batch_transfer():
 
     norm_init, norm_target, norm_forcing, norm_boundary, norm_times = (
         model.on_after_batch_transfer(
-            (init_states, target_states, forcing, boundary, target_times), 0
+            ForecastBatch(
+                init_states=init_states,
+                target_states=target_states,
+                forcing=forcing,
+                boundary_forcing=boundary,
+                target_times=target_times,
+            ),
+            0,
         )
     )
 
@@ -109,8 +118,8 @@ def test_normalization_applied_exactly_once():
     data_module.setup(stage="fit")
     batch = next(iter(data_module.train_dataloader()))
 
-    raw_init = batch[0]
-    norm_init = model.on_after_batch_transfer(batch, 0)[0]
+    raw_init = batch.init_states
+    norm_init = model.on_after_batch_transfer(batch, 0).init_states
 
     once = (raw_init - model.state_mean) / model.state_std
     twice = (once - model.state_mean) / model.state_std
@@ -161,8 +170,8 @@ def test_boundary_stack_order_matches_module_tiling():
         num_past_boundary_steps=num_past,
         num_future_boundary_steps=num_future,
     )
-    batch = tuple(item.unsqueeze(0) for item in dataset[0])
-    boundary = batch[3]
+    batch = next(iter(DataLoader(dataset, batch_size=1)))
+    boundary = batch.boundary_forcing
 
     num_boundary_vars = datastore_boundary.get_num_data_vars("forcing")
     assert boundary.shape[-1] == num_boundary_vars * window_size
@@ -176,7 +185,10 @@ def test_boundary_stack_order_matches_module_tiling():
             torch.div(slots, 1000, rounding_mode="floor") == feature
         )
 
-    _, _, _, norm_boundary, _ = model.on_after_batch_transfer(batch, 0)
+    normalized = model.on_after_batch_transfer(batch, 0)
+    assert isinstance(normalized, ForecastBatch)
+    assert torch.equal(normalized.target_times, batch.target_times)
+    norm_boundary = normalized.boundary_forcing
 
     for feature in range(num_boundary_vars):
         start = feature * window_size

@@ -13,6 +13,7 @@ import torch
 import xarray as xr
 
 # First-party
+from neural_lam.batch import ForecastBatch
 from neural_lam.datastore.base import BaseDatastore
 from neural_lam.utils import (
     apply_time_crop,
@@ -943,12 +944,10 @@ class WeatherDataset(torch.utils.data.Dataset):
 
     def __getitem__(  # ty: ignore[invalid-method-override]
         self, idx: int
-    ) -> tuple[
-        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
-    ]:
+    ) -> ForecastBatch:
         """
         Return a single training sample, which consists of the initial states,
-        target states, forcing, boundary and batch times.
+        target states, forcing, boundary forcing and target times.
 
         The returned data is unstandardized; normalization is applied on-device
         in `BaseForecastingModule.on_after_batch_transfer`.
@@ -962,23 +961,9 @@ class WeatherDataset(torch.utils.data.Dataset):
 
         Returns
         -------
-        init_states : torch.Tensor
-            Initial states, shape ``(2, num_grid_nodes, num_state_vars)``.
-        target_states : torch.Tensor
-            Target states, shape
-            ``(pred_steps, num_grid_nodes, num_state_vars)``.
-        forcing : torch.Tensor
-            Windowed forcing, shape
-            ``(pred_steps, num_grid_nodes, num_windowed_forcing_vars)`` where
-            ``num_windowed_forcing_vars = num_forcing_vars``
-            ``* (num_past_forcing_steps + num_future_forcing_steps + 1)``.
-        boundary : torch.Tensor
-            Windowed boundary forcing, shape
-            ``(pred_steps, num_boundary_grid_nodes,``
-            ``num_windowed_boundary_vars)``.
-        target_times : torch.Tensor
-            Times of the target steps, shape ``(pred_steps,)``.
-
+        ForecastBatch
+            The sample; see :class:`~neural_lam.batch.ForecastBatch` for the
+            shape of each field.
         """
         n_samples = len(self)
         if idx < 0:
@@ -1010,24 +995,21 @@ class WeatherDataset(torch.utils.data.Dataset):
         )
 
         forcing = torch.tensor(da_forcing_windowed.values, dtype=tensor_dtype)
-        boundary = torch.tensor(da_boundary_windowed.values, dtype=tensor_dtype)
+        boundary_forcing = torch.tensor(
+            da_boundary_windowed.values, dtype=tensor_dtype
+        )
 
-        # init_states: (2, num_grid_nodes, num_state_vars)
-        # target_states: (pred_steps, num_grid_nodes, num_state_vars)
-        # forcing: (pred_steps, num_grid_nodes, num_windowed_forcing_vars)
-        # boundary: (pred_steps, num_boundary_grid_nodes,
-        #            num_windowed_boundary_vars)
-        # target_times: (pred_steps,)
-
-        return init_states, target_states, forcing, boundary, target_times
+        return ForecastBatch(
+            init_states=init_states,
+            target_states=target_states,
+            forcing=forcing,
+            boundary_forcing=boundary_forcing,
+            target_times=target_times,
+        )
 
     def __iter__(
         self,
-    ) -> Iterator[
-        tuple[
-            torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
-        ]
-    ]:
+    ) -> Iterator[ForecastBatch]:
         """
         Convenience method to iterate over the dataset.
 
@@ -1036,8 +1018,8 @@ class WeatherDataset(torch.utils.data.Dataset):
 
         Yields
         ------
-        tuple of torch.Tensor
-            Same 5-tuple as :meth:`__getitem__`.
+        ForecastBatch
+            Same sample as :meth:`__getitem__`.
         """
         for i in range(len(self)):
             yield self[i]
