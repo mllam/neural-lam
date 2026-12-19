@@ -678,7 +678,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         self,
         batch: Batch,
         batch_idx: int,
-    ) -> None:
+    ) -> dict[str, torch.Tensor | None]:
         """
         Perform a single test step.
 
@@ -697,6 +697,14 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             The batch of data.
         batch_idx : int
             The index of the batch.
+
+        Returns
+        -------
+        dict
+            The standardized `prediction`, with an ensemble dimension after
+            the batch dimension if it is an ensemble, and its predicted
+            standard deviation `pred_std`, or `None`. Passed on to
+            ``on_test_batch_end`` of the callbacks, see `ForecastZarrWriter`.
         """
 
     def plot_examples(

@@ -139,7 +139,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
     def _ensemble_step(
         self,
         batch: Batch,
-    ) -> dict[str, torch.Tensor]:
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         """
         Score an ensemble with mean error and fair CRPS.
 
@@ -160,7 +160,10 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
 
         Returns
         -------
-        dict[str, torch.Tensor]
+        ensemble : torch.Tensor
+            The sampled ensemble, with shape
+            (B, S, pred_steps, num_grid_nodes, num_state_vars).
+        values : dict[str, torch.Tensor]
             Per-variable metrics, each with shape
             (B, pred_steps, num_state_vars), for epoch-end aggregation.
         """
@@ -188,7 +191,7 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
                 mask=self.interior_mask_bool,
                 sum_vars=False,
             )
-        return values
+        return ensemble, values
 
     def _log_objective(
         self,
@@ -252,14 +255,15 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
         # and one for computing ensemble metrics. Required as computing loss
         # might not involve making a forecast the same way as during inference.
         self._log_objective(batch)
-        for name, values in self._ensemble_step(batch).items():
+        _, metric_values = self._ensemble_step(batch)
+        for name, values in metric_values.items():
             self.val_metrics[name].append(values)
 
     def test_step(
         self,
         batch: Batch,
         batch_idx: int,
-    ) -> None:
+    ) -> dict[str, torch.Tensor | None]:
         """
         Perform a single ensemble test step.
 
@@ -273,9 +277,19 @@ class ProbabilisticForecastingModule(BaseForecastingModule):
             The batch of data.
         batch_idx : int
             The index of the batch.
+
+        Returns
+        -------
+        dict
+            The sampled ensemble as `prediction`, with shape
+            (B, S, pred_steps, num_grid_nodes, num_state_vars). The spread of
+            its members is the uncertainty, so `pred_std` is None.
         """
-        for name, values in self._ensemble_step(batch).items():
+        ensemble, metric_values = self._ensemble_step(batch)
+        for name, values in metric_values.items():
             self.test_metrics[name].append(values)
+
+        return {"prediction": ensemble, "pred_std": None}
 
     def on_test_epoch_end(self) -> None:
         """

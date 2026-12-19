@@ -161,6 +161,7 @@ Some options specifically important for evaluation are:
 * `--load`: Path to model checkpoint file (`.ckpt`) to load parameters from
 * `--n_example_pred`: Number of example predictions to plot during evaluation.
 * `--ar_steps_eval`: Number of time steps to unroll for during evaluation
+* `--save_eval_to_zarr_path`: Where to write all forecasts as a zarr dataset, see [Saving forecasts](#saving-forecasts)
 
 For example, for a `graph_lam` model trained on the `keisler` graph (`--model` and `--graph` must match the ones used for training):
 
@@ -178,3 +179,32 @@ If using multiple devices the `DistributedSampler` will replicate some samples t
 A possible workaround is to just use batch size 1 during evaluation.
 This issue stems from PyTorch Lightning.
 See for example [this PR](https://github.com/Lightning-AI/torchmetrics/pull/1886) for more discussion.
+
+(saving-forecasts)=
+### Saving forecasts
+
+Add `--save_eval_to_zarr_path <path>` to write every forecast made during evaluation to a new zarr dataset, for example for verification with other tools.
+The path must not exist yet.
+The metrics are still computed.
+
+```python
+import xarray as xr
+
+ds = xr.open_zarr("forecasts.zarr", decode_timedelta=True)
+# 2 m temperature of the first forecast, 6 hours ahead
+ds.state.sel(state_feature="t2m", elapsed_forecast_duration="6h").isel(analysis_time=0)
+```
+
+The forecasts are in the units of the original data, in the variable `state` with the dimensions
+
+* `analysis_time`: time of the last initial state, so the first lead time is one time step
+* `elapsed_forecast_duration`: lead time, with `valid_time` as the sum of the two
+* `ensemble_member`: only for ensemble forecasts from Graph-EFM, or if each ensemble member in the datastore is forecast separately
+* the spatial dimensions of the datastore, typically `x` and `y`, or `grid_index` if the points are not on a rectilinear grid
+* `state_feature`: variable
+
+Models trained with `--output_std` also give a `state_std`.
+Boundary points contain the boundary condition, not a forecast.
+
+Evaluation on multiple GPUs writes to the same dataset, and repeated samples are only written once.
+Forecasts missing because a run was interrupted are NaN.

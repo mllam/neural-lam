@@ -52,6 +52,7 @@ def test_eval_without_load_warning(eval_val, load_val, expect_warning):
     mock_args.ar_steps_eval = 10
     mock_args.ar_steps_train = 10
     mock_args.val_interval = 1
+    mock_args.save_eval_to_zarr_path = None
 
     with patch(
         "neural_lam.train_model.ArgumentParser.parse_args",
@@ -85,6 +86,7 @@ def test_create_gif_forwarded_to_forecasting_module():
     mock_args.ar_steps_eval = 10
     mock_args.ar_steps_train = 10
     mock_args.val_interval = 1
+    mock_args.save_eval_to_zarr_path = None
     mock_args.create_gif = True
     mock_args.devices = ["auto"]
     mock_args.model = "graph_lam"

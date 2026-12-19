@@ -377,6 +377,9 @@ class TrainRunConfig:
         Independent prior trajectories for fair CRPS; defaults to 2.
     eval_ensemble_size : int, default 5
         Graph-EFM evaluation ensemble size; defaults to 5.
+    save_eval_to_zarr_path : str or None, default None
+        Where to write the forecasts made during evaluation, as a new zarr
+        dataset. Not written if None.
     """
 
     epochs: int = 200
@@ -405,6 +408,7 @@ class TrainRunConfig:
     crps_weight: float = 0.0
     crps_members: int = 2
     eval_ensemble_size: int = 5
+    save_eval_to_zarr_path: str | None = None
 
 
 @dataclasses.dataclass

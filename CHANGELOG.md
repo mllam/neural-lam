@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `--save_eval_to_zarr_path` (also in `api.evaluate`) to write all forecasts made during evaluation to a zarr dataset in physical units, including ensembles, predicted standard deviations and multi-GPU evaluation. Based on earlier work by @leifdenby and @Jayant-kernel [\#950](https://github.com/mllam/neural-lam/pull/950) @kshirajahere
+
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 

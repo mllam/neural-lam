@@ -54,6 +54,7 @@ def train(
     ar_steps_eval: int = 10,
     n_example_pred: int = 1,
     create_gif: bool = False,
+    save_eval_to_zarr_path: str | None = None,
     gradient_checkpointing: bool = False,
     logger: str = "wandb",
     logger_project: str = "neural_lam",
@@ -138,6 +139,9 @@ def train(
         Number of qualitative example predictions to plot.
     create_gif : bool, default False
         Whether to generate GIF animations of prediction rollouts.
+    save_eval_to_zarr_path : str or None, default None
+        Where to write the forecasts made during evaluation, as a new zarr
+        dataset. Requires ``eval``.
     gradient_checkpointing : bool, default False
         Whether to recompute the activations of each autoregressive training
         step in the backward pass instead of storing them. Lowers peak memory
@@ -230,6 +234,7 @@ def train(
         eval=eval,
         n_example_pred=n_example_pred,
         create_gif=create_gif,
+        save_eval_to_zarr_path=save_eval_to_zarr_path,
         gradient_checkpointing=gradient_checkpointing,
     )
     data_config = DataConfig(
@@ -293,6 +298,7 @@ def evaluate(
     ar_steps_eval: int = 10,
     n_example_pred: int = 1,
     create_gif: bool = False,
+    save_eval_to_zarr_path: str | None = None,
     logger: str = "wandb",
     logger_project: str = "neural_lam",
     logger_run_name: str | None = None,
@@ -366,6 +372,7 @@ def evaluate(
         eval=eval,
         n_example_pred=n_example_pred,
         create_gif=create_gif,
+        save_eval_to_zarr_path=save_eval_to_zarr_path,
     )
     data_config = DataConfig(
         num_past_forcing_steps=num_past_forcing_steps,
