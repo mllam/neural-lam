@@ -59,6 +59,7 @@ from tests.conftest import (
     init_datastore_boundary_example,
     init_datastore_example,
 )
+from tests.dummy_datastore import DummyDatastore
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
@@ -420,6 +421,13 @@ def test_get_lon_lat(datastore_name):
     lon_in_360 = (lon >= 0.0) & (lon <= 360.0)
     assert np.all(lon_in_180 | lon_in_360)
 
+    # Column order is pinned by a projection round trip back to (x, y).
+    xy = datastore.get_xy(category="state", stacked=True)
+    round_trip = datastore.coords_projection.transform_points(
+        ccrs.PlateCarree(), lon, lat
+    )[:, :2]
+    np.testing.assert_allclose(round_trip, xy)
+
 
 def test_get_lat_lon_deprecated_alias():
     """The old name still works, but warns and returns the same pairs."""
@@ -430,6 +438,22 @@ def test_get_lat_lon_deprecated_alias():
         legacy = datastore.get_lat_lon("state")
 
     np.testing.assert_array_equal(legacy, expected)
+
+
+def test_get_lon_lat_delegates_to_deprecated_override():
+    """A subclass overriding only `get_lat_lon` still supplies the pairs."""
+    sentinel = np.array([[11.0, 22.0], [33.0, 44.0]])
+
+    class LegacyDatastore(DummyDatastore):
+        def get_lat_lon(self, category):
+            return sentinel
+
+    datastore = LegacyDatastore(n_grid_points=25)
+
+    with pytest.warns(DeprecationWarning, match="get_lat_lon"):
+        lonlat = datastore.get_lon_lat("state")
+
+    np.testing.assert_array_equal(lonlat, sentinel)
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
