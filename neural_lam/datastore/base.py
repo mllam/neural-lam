@@ -5,6 +5,7 @@ import abc
 import collections
 import dataclasses
 import functools
+import warnings
 from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
@@ -365,12 +366,8 @@ class BaseDatastore(abc.ABC):
         ]
         return [float(v) for v in extent]
 
-    @functools.lru_cache
-    def get_lat_lon(self, category: str) -> np.ndarray:
-        """
-        Return stacked longitude/latitude pairs for the requested category.
-        """
-
+    def _lon_lat_from_projection(self, category: str) -> np.ndarray:
+        """Derive stacked longitude/latitude pairs from the map projection."""
         xy = self.get_xy(category=category, stacked=True)
         if xy.size == 0:
             return xy
@@ -381,6 +378,34 @@ class BaseDatastore(abc.ABC):
             xy[:, 1],
         )[:, :2]
         return lon_lat
+
+    @functools.lru_cache
+    def get_lon_lat(self, category: str) -> np.ndarray:
+        """
+        Return stacked longitude/latitude pairs for the requested category.
+        """
+        if type(self).get_lat_lon is not BaseDatastore.get_lat_lon:
+            warnings.warn(
+                "Datastore overrides deprecated get_lat_lon; rename it to "
+                "get_lon_lat.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            return type(self).get_lat_lon(self, category)
+
+        return self._lon_lat_from_projection(category)
+
+    def get_lat_lon(self, category: str) -> np.ndarray:
+        """Deprecated alias for :meth:`get_lon_lat`."""
+        warnings.warn(
+            "get_lat_lon is deprecated; use get_lon_lat instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if type(self).get_lon_lat is not BaseDatastore.get_lon_lat:
+            return self.get_lon_lat(category)
+
+        return self._lon_lat_from_projection(category)
 
     @property
     def num_grid_points(self) -> int:

@@ -624,7 +624,7 @@ class MDPDatastore(BaseDatastore):
         return da_xy.values
 
     @functools.lru_cache
-    def get_lat_lon(self, category: str) -> np.ndarray:
+    def get_lon_lat(self, category: str) -> np.ndarray:
         """
         Return the longitude, latitude coordinates of the dataset as numpy
         array for a given category of data.
@@ -651,7 +651,7 @@ class MDPDatastore(BaseDatastore):
             lat = lookup_ds.lat
         else:
             # Not saved, use method from BaseDatastore to derive from x/y
-            return super().get_lat_lon(category)
+            return super().get_lon_lat(category)
 
         coords = np.stack((lon.values, lat.values), axis=1)
         return coords

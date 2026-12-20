@@ -407,13 +407,13 @@ def plot_on_axis(
     gl.xlabel_style = {"size": _TICK_SIZE}
     gl.ylabel_style = {"size": _TICK_SIZE}
 
-    lats_lons = datastore.get_lat_lon("state")
+    lons_lats = datastore.get_lon_lat("state")
     grid_shape = (
         datastore.rectilinear_grid_shape.x,
         datastore.rectilinear_grid_shape.y,
     )
-    lons = lats_lons[:, 0].reshape(grid_shape)
-    lats = lats_lons[:, 1].reshape(grid_shape)
+    lons = lons_lats[:, 0].reshape(grid_shape)
+    lats = lons_lats[:, 1].reshape(grid_shape)
 
     if isinstance(da, xr.DataArray) and "x" in da.dims and "y" in da.dims:
         da = da.transpose("x", "y")
