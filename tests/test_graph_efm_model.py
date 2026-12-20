@@ -19,6 +19,7 @@ import torch
 
 # First-party
 from neural_lam import config as nlconfig
+from neural_lam.batch import ForecastBatch
 from neural_lam.create_graph import create_graph_from_datastore
 from neural_lam.models import (
     GraphEFM,
@@ -399,7 +400,13 @@ def test_module_training_and_validation_steps():
         datastore, predictor, batch_size=B, pred_steps=pred_steps
     )
     batch_times = torch.zeros(B, pred_steps)
-    batch = (init_states, target_states, forcing_features, None, batch_times)
+    batch = ForecastBatch(
+        init_states=init_states,
+        target_states=target_states,
+        forcing=forcing_features,
+        boundary_forcing=forcing_features[..., :0],
+        target_times=batch_times,
+    )
 
     torch.manual_seed(0)
     train_loss = model.training_step(batch)
@@ -470,7 +477,7 @@ def test_training_checkpoint_round_trip(graph_name, output_std, tmp_path):
     """Train both graph families and reload their checkpoints."""
     # Third-party
     import pytorch_lightning as pl
-    from torch.utils.data import DataLoader, TensorDataset
+    from torch.utils.data import DataLoader
 
     # First-party
     from neural_lam.train_model import load_forecasting_module_from_checkpoint
@@ -512,13 +519,14 @@ def test_training_checkpoint_round_trip(graph_name, output_std, tmp_path):
         **module_kwargs,
     )
     initial, forcing, target = _example_batch(datastore, predictor, 2, 2)
-    dataset = TensorDataset(
-        initial,
-        target,
-        forcing,
-        torch.empty(2, 2, predictor.num_grid_nodes, 0),
-        torch.zeros(2, 2),
+    batch = ForecastBatch(
+        init_states=initial,
+        target_states=target,
+        forcing=forcing,
+        boundary_forcing=torch.empty(2, 2, predictor.num_grid_nodes, 0),
+        target_times=torch.zeros(2, 2),
     )
+    dataset = [ForecastBatch(*sample) for sample in zip(*batch)]
     trainer = pl.Trainer(
         accelerator="cpu",
         devices=1,
@@ -749,7 +757,7 @@ def cli_graph_efm_checkpoint(request, tmp_path_factory):
     """Save a one-step dummy-data model with non-default latent settings."""
     # Third-party
     import pytorch_lightning as pl
-    from torch.utils.data import DataLoader, TensorDataset
+    from torch.utils.data import DataLoader
 
     # First-party
     from neural_lam import api, train_model
@@ -809,13 +817,14 @@ def cli_graph_efm_checkpoint(request, tmp_path_factory):
         forecaster, config, datastore, args=args, **module_kwargs
     )
     initial, forcing, target = _example_batch(datastore, predictor, 2, 1)
-    dataset = TensorDataset(
-        initial,
-        target,
-        forcing,
-        torch.empty(2, 1, predictor.num_grid_nodes, 0),
-        torch.zeros(2, 1),
+    batch = ForecastBatch(
+        init_states=initial,
+        target_states=target,
+        forcing=forcing,
+        boundary_forcing=torch.empty(2, 1, predictor.num_grid_nodes, 0),
+        target_times=torch.zeros(2, 1),
     )
+    dataset = [ForecastBatch(*sample) for sample in zip(*batch)]
     trainer = pl.Trainer(
         accelerator="cpu",
         devices=1,

@@ -20,15 +20,11 @@ from neural_lam.utils import get_integer_time
 
 # Local
 from ... import vis
+from ...batch import ForecastBatch
 from ...config import NeuralLAMConfig
 from ...datastore.base import BaseDatastore
 from ...weather_dataset import WeatherDataset
 from ..forecasters.base import BaseForecaster
-
-# (init_states, target_states, forcing, boundary, target_times)
-Batch = tuple[
-    torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
-]
 
 
 class BaseForecastingModule(pl.LightningModule, ABC):
@@ -374,9 +370,9 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
     def on_after_batch_transfer(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         dataloader_idx: int,
-    ) -> Batch:
+    ) -> ForecastBatch:
         """Standardize a batch on-device after transfer to the accelerator.
 
         Lightning calls this for every train/val/test/predict batch.
@@ -388,21 +384,31 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         Parameters
         ----------
-        batch : Batch
-            ``(init_states, target_states, forcing, boundary, target_times)``
-            as returned by the dataloader.
+        batch : ForecastBatch
+            Unstandardized batch as returned by the dataloader.
         dataloader_idx : int
             Index of the dataloader the batch comes from.
 
         Returns
         -------
-        Batch
-            The batch with state, forcing and boundary standardized.
-        """
-        init_states, target_states, forcing, boundary, batch_times = batch
+        ForecastBatch
+            The batch with state, forcing and boundary forcing standardized.
 
-        init_states = (init_states - self.state_mean) / self.state_std
-        target_states = (target_states - self.state_mean) / self.state_std
+        Raises
+        ------
+        TypeError
+            If the dataloader does not return a ``ForecastBatch``.
+        """
+        if not isinstance(batch, ForecastBatch):
+            raise TypeError(
+                "The dataloader must return a ForecastBatch, but returned a "
+                f"{type(batch).__name__}. Return a ForecastBatch from "
+                "`__getitem__` in custom datasets."
+            )
+        init_states = (batch.init_states - self.state_mean) / self.state_std
+        target_states = (batch.target_states - self.state_mean) / self.state_std
+        forcing = batch.forcing
+        boundary_forcing = batch.boundary_forcing
 
         if forcing.shape[-1] > 0:
             assert self.forcing_mean is not None
@@ -426,7 +432,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                 forcing - self.forcing_mean_tiled
             ) / self.forcing_std_tiled
 
-        if boundary.shape[-1] > 0:
+        if boundary_forcing.shape[-1] > 0:
             if self.boundary_mean is None:
                 raise ValueError(
                     "Batch has non-empty boundary forcing but no boundary "
@@ -436,7 +442,9 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                 )
             assert self.boundary_std is not None
             if self.boundary_mean_tiled is None:
-                window_size = boundary.shape[-1] // self.boundary_mean.shape[-1]
+                window_size = (
+                    boundary_forcing.shape[-1] // self.boundary_mean.shape[-1]
+                )
                 self.boundary_mean_tiled = self.boundary_mean.repeat_interleave(
                     window_size
                 )
@@ -445,15 +453,20 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                 )
             assert self.boundary_mean_tiled is not None
             assert self.boundary_std_tiled is not None
-            boundary = (
-                boundary - self.boundary_mean_tiled
+            boundary_forcing = (
+                boundary_forcing - self.boundary_mean_tiled
             ) / self.boundary_std_tiled
 
-        return init_states, target_states, forcing, boundary, batch_times
+        return batch._replace(
+            init_states=init_states,
+            target_states=target_states,
+            forcing=forcing,
+            boundary_forcing=boundary_forcing,
+        )
 
     def common_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
         """
         Produce one forecast for the batch.
@@ -465,9 +478,8 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         Parameters
         ----------
-        batch : tuple
-            The batch of data containing initial states, target states,
-            forcing features, boundary forcing features, and batch times.
+        batch : ForecastBatch
+            The standardized batch of data.
 
         Returns
         -------
@@ -475,23 +487,16 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             A tuple containing prediction, target states, predicted standard
             deviation, and batch times.
         """
-        (
-            init_states,
-            target_states,
-            forcing_features,
-            boundary_features,
-            batch_times,
-        ) = batch
-        # boundary_features is standardized here but not yet passed to the
+        # batch.boundary_forcing is standardized but not yet passed to the
         # forecaster.
         prediction, pred_std = self.forecaster(
-            init_states, forcing_features, target_states
+            batch.init_states, batch.forcing, batch.target_states
         )
-        return prediction, target_states, pred_std, batch_times
+        return prediction, batch.target_states, pred_std, batch.target_times
 
     def training_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
     ) -> torch.Tensor:
         """
         Perform a single training step.
@@ -511,7 +516,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
 
         Returns
@@ -519,11 +524,10 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         torch.Tensor
             The computed loss for the training step.
         """
-        init_states, target_states, forcing_features, _boundary, _ = batch
         batch_loss, loss_components = self.forecaster.compute_training_loss(
-            init_states,
-            forcing_features,
-            target_states,
+            batch.init_states,
+            batch.forcing,
+            batch.target_states,
             interior_mask_bool=self.interior_mask_bool,
         )
 
@@ -537,7 +541,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             on_step=True,
             on_epoch=True,
             sync_dist=True,
-            batch_size=batch[0].shape[0],
+            batch_size=batch.init_states.shape[0],
         )
         return batch_loss
 
@@ -622,7 +626,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
     @abstractmethod
     def validation_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         batch_idx: int,
     ) -> None:
         """
@@ -640,7 +644,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         batch_idx : int
             The index of the batch.
@@ -676,7 +680,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
     @abstractmethod
     def test_step(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         batch_idx: int,
     ) -> None:
         """
@@ -693,7 +697,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         batch_idx : int
             The index of the batch.
@@ -701,7 +705,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
     def plot_examples(
         self,
-        batch: Batch,
+        batch: ForecastBatch,
         n_examples: int,
         split: str,
         prediction: torch.Tensor,
@@ -711,7 +715,7 @@ class BaseForecastingModule(pl.LightningModule, ABC):
 
         Parameters
         ----------
-        batch : tuple
+        batch : ForecastBatch
             The batch of data.
         n_examples : int
             Number of examples to plot.
@@ -721,8 +725,8 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             The model predictions.
         """
 
-        target = batch[1]
-        time = batch[4]
+        target = batch.target_states
+        time = batch.target_times
 
         da_state_stats = self.datastore.get_standardization_dataarray("state")
         state_std = torch.tensor(

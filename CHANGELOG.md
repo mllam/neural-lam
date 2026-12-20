@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Return `WeatherDataset` samples as a `ForecastBatch` named tuple with fields `init_states`, `target_states`, `forcing`, `boundary_forcing` and `target_times`, and use named access in the forecasting modules and the standardization statistics script. Positional unpacking keeps working on samples, but the module step methods now require a `ForecastBatch` [\#637](https://github.com/mllam/neural-lam/pull/637) @kshirajahere
+
 - Rename the `InteractionNet` and `PropagationNet` parameter `input_dim` to
   `feature_dim` to reflect that it defines both input and output representation
   widths [\#864](https://github.com/mllam/neural-lam/pull/864) @Karvy-Singh

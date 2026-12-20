@@ -6,10 +6,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from lightning_fabric.utilities import move_data_to_device
 from torch.utils.data import DataLoader
 
 # First-party
 from neural_lam import config as nlconfig
+from neural_lam.batch import ForecastBatch
 from neural_lam.create_graph_with_wmg import create_graph_from_datastore
 from neural_lam.datastore import DATASTORES
 from neural_lam.models import DeterministicForecastingModule
@@ -53,9 +55,11 @@ def test_dataset_item_shapes(datastore_name):
 
     item = dataset[0]
 
-    # unpack the item, this is the current return signature for
-    # WeatherDataset.__getitem__
-    init_states, target_states, forcing, boundary, target_times = item
+    assert isinstance(item, ForecastBatch)
+    init_states = item.init_states
+    target_states = item.target_states
+    forcing = item.forcing
+    target_times = item.target_times
 
     # initial states
     assert init_states.ndim == 3
@@ -87,6 +91,38 @@ def test_dataset_item_shapes(datastore_name):
     dataset[len(dataset) - 1]
 
 
+@pytest.mark.parametrize("with_boundary", [False, True])
+def test_forecast_batch_default_collation(with_boundary):
+    """Named fields survive default collation and Lightning device transfer."""
+    dataset = WeatherDataset(
+        datastore=DummyDatastore(n_grid_points=100, n_timesteps=20),
+        datastore_boundary=(
+            BoundaryDummyDatastore(n_grid_points=25, n_timesteps=20)
+            if with_boundary
+            else None
+        ),
+        ar_steps=2,
+    )
+    sample = next(iter(dataset))
+    assert isinstance(sample, ForecastBatch)
+    assert ForecastBatch._fields == (
+        "init_states",
+        "target_states",
+        "forcing",
+        "boundary_forcing",
+        "target_times",
+    )
+    assert (sample.boundary_forcing.shape[-1] > 0) == with_boundary
+
+    batch = next(iter(DataLoader(dataset, batch_size=2)))
+    assert isinstance(batch, ForecastBatch)
+    for field, first, second in zip(batch, sample, dataset[1]):
+        torch.testing.assert_close(field, torch.stack([first, second]))
+    moved = move_data_to_device(batch, "meta")
+    assert isinstance(moved, ForecastBatch)
+    assert all(tensor.device.type == "meta" for tensor in moved)
+
+
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
 def test_dataset_item_create_dataarray_from_tensor(datastore_name):
     datastore = init_datastore_example(datastore_name)
@@ -104,18 +140,16 @@ def test_dataset_item_create_dataarray_from_tensor(datastore_name):
 
     idx = 0
 
-    # unpack the item, this is the current return signature for
-    # WeatherDataset.__getitem__
-    _, target_states, _, _, target_times_arr = dataset[idx]
+    item = dataset[idx]
     _, da_target_true, _, _, da_target_times_true = (
         dataset._build_item_dataarrays(idx=idx)
     )
 
-    target_times = np.array(target_times_arr, dtype="datetime64[ns]")
+    target_times = np.array(item.target_times, dtype="datetime64[ns]")
     np.testing.assert_equal(target_times, da_target_times_true.values)
 
     da_target = dataset.create_dataarray_from_tensor(
-        tensor=target_states, category="state", time=target_times
+        tensor=item.target_states, category="state", time=target_times
     )
 
     # conversion to torch.float32 may lead to loss of precision
@@ -138,7 +172,7 @@ def test_dataset_item_create_dataarray_from_tensor(datastore_name):
 
     # check construction of a single time
     da_target_single = dataset.create_dataarray_from_tensor(
-        tensor=target_states[0], category="state", time=target_times[0]
+        tensor=item.target_states[0], category="state", time=target_times[0]
     )
 
     # check that the content is the same
@@ -261,7 +295,7 @@ def test_single_batch(datastore_name, split):
     model_device = model.to(device_name)
     data_loader = DataLoader(dataset, batch_size=2)
     batch = next(iter(data_loader))
-    batch_device = [part.to(device_name) for part in batch]
+    batch_device = move_data_to_device(batch, device_name)
     model_device.training_step(batch_device)
 
     # the training tests only load 2 batches, so check the end of each split
@@ -445,12 +479,12 @@ def test_ensemble_index_mapping_is_time_major():
         load_single_member=False,
     )
 
-    init_states_0, _, _, _, target_times_0 = dataset[0]
-    init_states_1, _, _, _, target_times_1 = dataset[1]
+    sample_0 = dataset[0]
+    sample_1 = dataset[1]
 
     # Adjacent flat indices correspond to same sample_idx and different member.
-    assert torch.equal(target_times_0, target_times_1)
-    assert not torch.equal(init_states_0, init_states_1)
+    assert torch.equal(sample_0.target_times, sample_1.target_times)
+    assert not torch.equal(sample_0.init_states, sample_1.init_states)
 
 
 def test_ensemble_forcing_uses_same_member_when_available():
@@ -469,11 +503,11 @@ def test_ensemble_forcing_uses_same_member_when_available():
         load_single_member=False,
     )
 
-    _, _, forcing_0, _, target_times_0 = dataset[0]
-    _, _, forcing_1, _, target_times_1 = dataset[1]
+    sample_0 = dataset[0]
+    sample_1 = dataset[1]
 
-    assert torch.equal(target_times_0, target_times_1)
-    assert not torch.equal(forcing_0, forcing_1)
+    assert torch.equal(sample_0.target_times, sample_1.target_times)
+    assert not torch.equal(sample_0.forcing, sample_1.forcing)
 
 
 def test_ensemble_forcing_without_member_dim_is_shared():
@@ -492,12 +526,12 @@ def test_ensemble_forcing_without_member_dim_is_shared():
         load_single_member=False,
     )
 
-    init_states_0, _, forcing_0, _, target_times_0 = dataset[0]
-    init_states_1, _, forcing_1, _, target_times_1 = dataset[1]
+    sample_0 = dataset[0]
+    sample_1 = dataset[1]
 
-    assert torch.equal(target_times_0, target_times_1)
-    assert not torch.equal(init_states_0, init_states_1)
-    assert torch.equal(forcing_0, forcing_1)
+    assert torch.equal(sample_0.target_times, sample_1.target_times)
+    assert not torch.equal(sample_0.init_states, sample_1.init_states)
+    assert torch.equal(sample_0.forcing, sample_1.forcing)
 
 
 def test_forecast_ensemble_len_scales_with_default_all_members():
@@ -584,7 +618,7 @@ def test_boundary_datastore_none_gives_empty_boundary():
         ar_steps=3,
     )
 
-    _, _, _, boundary, _ = dataset[0]
+    boundary = dataset[0].boundary_forcing
     assert boundary.shape[-1] == 0
 
 
@@ -622,7 +656,9 @@ def test_boundary_datastore_example_shapes():
         num_future_boundary_steps=num_future_boundary,
     )
 
-    _, _, _, boundary, target_times = dataset[0]
+    sample = dataset[0]
+    boundary = sample.boundary_forcing
+    target_times = sample.target_times
 
     n_boundary_forcing = datastore_boundary.get_num_data_vars("forcing")
     assert boundary.ndim == 3

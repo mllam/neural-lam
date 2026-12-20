@@ -8,6 +8,7 @@ import pytest
 import torch
 
 # First-party
+from neural_lam.batch import ForecastBatch
 from neural_lam.config import NeuralLAMConfig
 from neural_lam.models import ProbabilisticForecastingModule
 from tests.dummy_datastore import DummyDatastore
@@ -41,13 +42,20 @@ def evaluation():
         return_value=(torch.tensor(0.0), {})
     )
     model.log_dict = Mock()
-    return model, (init, target, forcing, None, torch.zeros(2, 4)), ensemble
+    batch = ForecastBatch(
+        init_states=init,
+        target_states=target,
+        forcing=forcing,
+        boundary_forcing=forcing[..., :0],
+        target_times=torch.zeros(2, 4),
+    )
+    return model, batch, ensemble
 
 
 @pytest.mark.parametrize("phase", ["val", "test"])
 def test_evaluation_scores_one_ensemble_on_interior_nodes(evaluation, phase):
     model, batch, ensemble = evaluation
-    target = batch[1]
+    target = batch.target_states
     mask = model.interior_mask_bool
     if phase == "val":
         model.validation_step(batch, 0)

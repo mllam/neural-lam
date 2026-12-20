@@ -9,6 +9,7 @@ from torch import nn
 # First-party
 from neural_lam import config as nlconfig
 from neural_lam import metrics
+from neural_lam.batch import ForecastBatch
 from neural_lam.loss_weighting import get_per_var_std
 from neural_lam.models import (
     BaseForecastingModule,
@@ -394,12 +395,12 @@ def test_module_training_step_delegates_to_forecaster():
 
     init_states, forcing_features, target_states = _example_batch(datastore)
     batch_times = torch.zeros(init_states.shape[0], target_states.shape[1])
-    batch = (
-        init_states,
-        target_states,
-        forcing_features,
-        forcing_features[..., :0],
-        batch_times,
+    batch = ForecastBatch(
+        init_states=init_states,
+        target_states=target_states,
+        forcing=forcing_features,
+        boundary_forcing=forcing_features[..., :0],
+        target_times=batch_times,
     )
 
     batch_loss = model.training_step(batch)
@@ -443,12 +444,12 @@ def test_deterministic_training_step_logs_per_step_losses():
         datastore, pred_steps=pred_steps
     )
     batch_times = torch.zeros(init_states.shape[0], pred_steps)
-    batch = (
-        init_states,
-        target_states,
-        forcing_features,
-        forcing_features[..., :0],
-        batch_times,
+    batch = ForecastBatch(
+        init_states=init_states,
+        target_states=target_states,
+        forcing=forcing_features,
+        boundary_forcing=forcing_features[..., :0],
+        target_times=batch_times,
     )
 
     captured = {}
@@ -542,12 +543,12 @@ def test_ensemble_module_validation_scores_ensemble_mean():
         datastore, B=B, pred_steps=pred_steps
     )
     batch_times = torch.zeros(B, pred_steps)
-    batch = (
-        init_states,
-        target_states,
-        forcing_features,
-        forcing_features[..., :0],
-        batch_times,
+    batch = ForecastBatch(
+        init_states=init_states,
+        target_states=target_states,
+        forcing=forcing_features,
+        boundary_forcing=forcing_features[..., :0],
+        target_times=batch_times,
     )
 
     torch.manual_seed(42)
@@ -614,12 +615,12 @@ def test_ensemble_module_test_step_scores_ensemble_mean():
         datastore, B=B, pred_steps=pred_steps
     )
     batch_times = torch.zeros(B, pred_steps)
-    batch = (
-        init_states,
-        target_states,
-        forcing_features,
-        forcing_features[..., :0],
-        batch_times,
+    batch = ForecastBatch(
+        init_states=init_states,
+        target_states=target_states,
+        forcing=forcing_features,
+        boundary_forcing=forcing_features[..., :0],
+        target_times=batch_times,
     )
 
     torch.manual_seed(42)
@@ -663,12 +664,12 @@ def test_ensemble_module_logs_forecaster_objective():
     init_states, forcing_features, target_states = _example_batch(
         datastore, B=B, pred_steps=pred_steps
     )
-    batch = (
-        init_states,
-        target_states,
-        forcing_features,
-        forcing_features[..., :0],
-        torch.zeros(B, pred_steps),
+    batch = ForecastBatch(
+        init_states=init_states,
+        target_states=target_states,
+        forcing=forcing_features,
+        boundary_forcing=forcing_features[..., :0],
+        target_times=torch.zeros(B, pred_steps),
     )
 
     captured = {}

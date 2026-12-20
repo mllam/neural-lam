@@ -18,6 +18,7 @@ import neural_lam.utils  # noqa: E402
 import neural_lam.vis  # noqa: E402
 
 # Local
+from .batch import ForecastBatch  # noqa: E402
 from .weather_dataset import WeatherDataset  # noqa: E402
 
 try:
