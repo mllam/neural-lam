@@ -20,6 +20,14 @@ from numpy import ndarray
 from ..utils.logging import log_on_rank_zero
 from .base import BaseDatastore, CartesianGridShape
 
+# Names looked up, in this order, for the x-like and y-like coordinates of grid
+# points that were never on separate x/y dimensions
+_POINT_COORDINATE_NAMES = (
+    ("x", "y"),
+    ("longitude", "latitude"),
+    ("lon", "lat"),
+)
+
 
 class MDPDatastore(BaseDatastore):
     """
@@ -55,7 +63,9 @@ class MDPDatastore(BaseDatastore):
             `mllam_data_prep.create_dataset` to create the dataset.
         n_boundary_points : int
             Width, in grid points, of the boundary along each x/y edge of the
-            domain. 0 gives no boundary points.
+            domain. 0 gives no boundary points. A positive width is only
+            defined on a rectilinear grid. Not used if the dataset contains a
+            `boundary_mask` variable.
         reuse_existing : bool
             Whether to reuse an existing dataset zarr file if it exists and its
             creation date is newer than the configuration file.
@@ -132,19 +142,68 @@ class MDPDatastore(BaseDatastore):
             )
 
         # find out the dimension order for the stacking to grid-index
-        dim_order = None
-        for input_dataset in self._config.inputs.values():
-            dim_order_ = input_dataset.dim_mapping["grid_index"].dims
-            if dim_order is None:
-                dim_order = dim_order_
-            else:
-                assert dim_order == dim_order_, (
-                    "all inputs must have the same dimension order"
-                )
+        grid_mappings = [
+            input_dataset.dim_mapping["grid_index"]
+            for input_dataset in self._config.inputs.values()
+        ]
+        # `rename` maps a single dimension of grid points, e.g. the cells of an
+        # unstructured mesh, so there are no x/y dimensions to unstack onto
+        is_renamed = [mapping.method == "rename" for mapping in grid_mappings]
+        if any(is_renamed) and not all(is_renamed):
+            raise ValueError(
+                "Either all or none of the inputs must map `grid_index` with "
+                "`method: rename`, got "
+                f"{[mapping.method for mapping in grid_mappings]}."
+            )
+        self._has_native_grid_index = all(is_renamed)
+        if self._has_native_grid_index:
+            self.spatial_coordinates = (  # ty: ignore[invalid-assignment]
+                self._find_point_coordinates()
+            )
+        else:
+            dim_order = None
+            for mapping in grid_mappings:
+                if dim_order is None:
+                    dim_order = mapping.dims
+                else:
+                    assert dim_order == mapping.dims, (
+                        "all inputs must have the same dimension order"
+                    )
 
-        if dim_order is None:
-            raise ValueError("Could not determine dim_order from inputs.")
-        self.spatial_coordinates = dim_order
+            if dim_order is None:
+                raise ValueError("Could not determine dim_order from inputs.")
+            self.spatial_coordinates = dim_order
+
+    def _find_point_coordinates(self) -> list[str]:
+        """Find the coordinates giving the position of each grid point when
+        `grid_index` is a renamed dimension, in which case the config does not
+        name them.
+
+        Returns
+        -------
+        list[str]
+            Names of the x-like and y-like coordinate, in that order.
+
+        Raises
+        ------
+        ValueError
+            If the dataset has no known pair of coordinates along
+            `grid_index`.
+        """
+        point_coordinates = [
+            str(name)
+            for name, coord in self._ds.coords.items()
+            if coord.dims == ("grid_index",) and name != "grid_index"
+        ]
+        for names in _POINT_COORDINATE_NAMES:
+            if all(name in point_coordinates for name in names):
+                return list(names)
+        raise ValueError(
+            "`grid_index` is mapped with `method: rename`, so the position of "
+            "each grid point must be given by one of the coordinate pairs "
+            f"{list(_POINT_COORDINATE_NAMES)} along it. Found the coordinates "
+            f"{point_coordinates}."
+        )
 
     def _config_for_creation(self) -> mdp.Config:
         """Return the config to build the dataset from, with a relative
@@ -420,9 +479,12 @@ class MDPDatastore(BaseDatastore):
         Produce a 0/1 mask for the boundary points of the dataset, these will
         sit at the edges of the domain (in x/y extent) and will be used to mask
         out the boundary points from the loss function and to overwrite the
-        boundary points from the prediction. For now this is created when the
-        mask is requested, but in the future this could be saved to the zarr
-        file.
+        boundary points from the prediction.
+
+        A `boundary_mask` variable in the dataset is used if there is one.
+        Otherwise the mask is derived from `n_boundary_points` when it is
+        requested. That width is counted in grid points from the edge of the
+        domain, which only a rectilinear grid has.
 
         Returns
         -------
@@ -433,13 +495,33 @@ class MDPDatastore(BaseDatastore):
         Raises
         ------
         NotImplementedError
-            If the datastore provides no ``state`` data.
+            If the datastore provides no ``state`` data, or if a positive
+            `n_boundary_points` is used on a grid that is not rectilinear.
+        ValueError
+            If the `boundary_mask` variable in the dataset is malformed.
 
         """
         if "state" not in self._ds:
             raise NotImplementedError(
                 "`boundary_mask` is only defined for datastores with `state` "
                 "data."
+            )
+
+        if "boundary_mask" in self._ds:
+            return self._read_boundary_mask()
+
+        if not self.is_on_rectilinear_grid:
+            if self._n_boundary_points > 0:
+                raise NotImplementedError(
+                    f"`n_boundary_points={self._n_boundary_points}` counts "
+                    "grid points from the edge of a rectilinear grid, but the "
+                    "datastore is not on one. "
+                    "Either set `n_boundary_points` to 0 to have no boundary "
+                    "points, or add a 0/1 `boundary_mask` variable with "
+                    "dimension `grid_index` to the dataset."
+                )
+            return self._mask_on_grid_points(
+                np.zeros(self.num_grid_points, dtype=int)
             )
 
         ds_unstacked = self.unstack_grid_coords(da_or_ds=self._ds)
@@ -462,6 +544,58 @@ class MDPDatastore(BaseDatastore):
         )
         assert isinstance(boundary_mask, xr.DataArray)
         return boundary_mask
+
+    def _read_boundary_mask(self) -> xr.DataArray:
+        """Read and check the `boundary_mask` variable of the dataset.
+
+        Returns
+        -------
+        xr.DataArray
+            The mask with dimension `grid_index`, as integers.
+
+        Raises
+        ------
+        ValueError
+            If the variable has other dimensions than `grid_index`, or values
+            other than 0 and 1.
+        """
+        da_mask = self._ds["boundary_mask"]
+        if da_mask.dims != ("grid_index",):
+            raise ValueError(
+                "The `boundary_mask` variable must have dimensions "
+                f"('grid_index',), got {da_mask.dims}."
+            )
+        values = da_mask.values
+        if not np.isin(values, (0, 1)).all():
+            raise ValueError(
+                "The `boundary_mask` variable must only contain 0 (interior) "
+                "and 1 (boundary)."
+            )
+        return self._mask_on_grid_points(values.astype(int))
+
+    def _mask_on_grid_points(self, values: ndarray) -> xr.DataArray:
+        """Put mask values on the grid points, in stored `grid_index` order.
+
+        Parameters
+        ----------
+        values : np.ndarray
+            One mask value per grid point.
+
+        Returns
+        -------
+        xr.DataArray
+            The values with the same `grid_index` as `get_dataarray`.
+        """
+        da_mask = xr.DataArray(
+            values,
+            dims=["grid_index"],
+            coords={
+                name: ("grid_index", self._ds["state"][name].values)
+                for name in self.spatial_coordinates
+            },
+            name="boundary_mask",
+        )
+        return da_mask.set_index(grid_index=self.spatial_coordinates)
 
     @property
     def coords_projection(self) -> ccrs.Projection:
@@ -661,7 +795,9 @@ class MDPDatastore(BaseDatastore):
         """Whether ``grid_index`` can be unstacked into a complete 2D
         ``x``/``y`` rectilinear grid, i.e. every combination of the distinct
         ``x`` and ``y`` values is present exactly once. The spacing need not
-        be uniform. A datastore cropped with ``domain_cropping`` is not.
+        be uniform. A datastore cropped with ``domain_cropping`` is not, and
+        neither is one whose ``grid_index`` is a renamed dimension, since its
+        points can be in any order.
 
         Returns
         -------
@@ -669,6 +805,8 @@ class MDPDatastore(BaseDatastore):
             ``True`` when every cell of the ``x``/``y`` grid is present
             exactly once.
         """
+        if self._has_native_grid_index:
+            return False
         n_x, n_y, n_pairs = self._grid_xy_counts
         return self.num_grid_points == n_pairs == n_x * n_y
 

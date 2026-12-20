@@ -991,3 +991,95 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     assert len(model.spatial_loss_maps) == 0
 
     plt.close("all")
+
+
+def _scattered_points(n_points, seed=0):
+    """Random positions in the unit square, shape (n_points, 2)."""
+    return np.random.default_rng(seed).uniform(size=(n_points, 2))
+
+
+def _drawn_triangles(xy):
+    """Point indices of the triangles drawn, shape (num_triangles, 3)."""
+    return vis._triangulate_points(xy).get_masked_triangles()
+
+
+def test_triangulation_draws_every_point():
+    """Uneven spacing alone does not leave points out."""
+    xy = _scattered_points(3000)
+    assert np.unique(_drawn_triangles(xy)).size == len(xy)
+
+
+def test_triangulation_leaves_out_gaps():
+    """A hole and a concave corner stay empty, all points are drawn."""
+    xy = _scattered_points(3000)
+    centre, radius = np.array([0.3, 0.3]), 0.15
+    in_hole = np.linalg.norm(xy - centre, axis=1) < radius
+    in_corner = (xy > 0.6).all(axis=1)
+    xy = xy[~in_hole & ~in_corner]
+
+    triangles = _drawn_triangles(xy)
+    assert np.unique(triangles).size == len(xy)
+    centres = xy[triangles].mean(axis=1)
+    assert (np.linalg.norm(centres - centre, axis=1) > 0.75 * radius).all()
+    assert not (centres > 0.7).all(axis=1).any()
+
+
+def test_triangulation_keeps_coarse_part_of_refined_grid():
+    """The spacing is local, so a fine region does not hide a coarse one."""
+    coarse = _scattered_points(300)
+    fine = _scattered_points(5000, seed=1) * 0.2 + 0.4
+    coarse = coarse[~((coarse > 0.4) & (coarse < 0.6)).all(axis=1)]
+
+    drawn = np.unique(_drawn_triangles(np.concatenate([coarse, fine])))
+    assert np.isin(np.arange(len(coarse)), drawn).mean() > 0.97
+    assert np.isin(np.arange(len(fine)) + len(coarse), drawn).mean() > 0.99
+
+
+def _drawn_area(xy):
+    """Total area of the triangles drawn."""
+    edges = np.diff(xy[_drawn_triangles(xy)], axis=1)
+    return 0.5 * np.abs(np.linalg.det(edges)).sum()
+
+
+def _regular_points(n_points, spacing=(1.0, 1.0)):
+    """Points of a square regular grid, shape (n_points**2, 2)."""
+    x, y = np.meshgrid(np.arange(n_points), np.arange(n_points), indexing="ij")
+    return np.stack([x.ravel(), y.ravel()], axis=1) * spacing
+
+
+@pytest.mark.parametrize("stretching", [2.9, 5, 50])
+def test_triangulation_of_stretched_grid(stretching):
+    """A regular grid is drawn also if the spacing is much larger in one
+    direction than in the other."""
+    xy = _regular_points(30, spacing=(stretching, 1.0))
+    assert _drawn_area(xy) > 0.99 * 29 * 29 * stretching
+
+
+def test_triangulation_of_stretched_grid_leaves_out_gaps():
+    """A hole wider than the larger spacing is left out."""
+    xy = _regular_points(30, spacing=(5.0, 1.0))
+    in_hole = (np.abs(xy / (5.0, 1.0) - 14.5) < 10).all(axis=1)
+    points = xy[~in_hole]
+    area = 5.0 * (29 * 29 - 21 * 21)
+    assert 0.95 * area < _drawn_area(points) < 1.15 * area
+    # No edge should connect the bottom of the hole to the top.
+    assert (np.ptp(points[_drawn_triangles(points), 1], axis=1) < 21).all()
+
+
+@pytest.mark.parametrize("stations", [[(100, 5)], [(100, 5), (100, 60)]])
+def test_triangulation_leaves_out_isolated_points(stations):
+    """Points far from the rest do not fill the space in between."""
+    xy = np.concatenate([_regular_points(10), stations])
+    np.testing.assert_allclose(_drawn_area(xy), 9 * 9)
+
+
+@pytest.mark.parametrize(
+    "stations", [[(10, 10), (11, 11)], [(10, 10), (10, 15)]]
+)
+def test_triangulation_does_not_connect_separate_basins(stations):
+    """Two isolated points between four basins must not bridge the gaps."""
+    grid = _regular_points(4)
+    xy = np.concatenate(
+        [grid, grid + (20, 0), grid + (0, 20), grid + 20, stations]
+    )
+    np.testing.assert_allclose(_drawn_area(xy), 4 * 3 * 3)

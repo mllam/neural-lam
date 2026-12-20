@@ -1,6 +1,7 @@
 """Visualization helpers for analysing Neural-LAM predictions and errors."""
 
 # Standard library
+import functools
 import warnings
 from typing import Any
 
@@ -13,6 +14,7 @@ import matplotlib.collections
 import matplotlib.colors
 import matplotlib.figure
 import matplotlib.pyplot as plt
+import matplotlib.tri
 import numpy as np
 import torch
 import xarray as xr
@@ -26,6 +28,10 @@ from .datastore.base import BaseDatastore
 _TITLE_SIZE = 13  # suptitle and per-axes titles
 _LABEL_SIZE = 11  # axis / colorbar labels
 _TICK_SIZE = 11  # tick labels
+
+# When triangulating grid points, drop triangles with an edge this many times
+# longer than the typical distance to neighbouring points at each of its corners
+_MAX_TRIANGLE_EDGE_RATIO = 3.0
 
 # Annotations become unreadable when cells are smaller than this (in points)
 # or when the total number of cells exceeds a readable count.
@@ -353,6 +359,192 @@ def _get_annotation_text_color(
     return "white" if luminance < 0.5 else "black"
 
 
+def _point_spacing(
+    triangles: np.ndarray, triangle_sizes: np.ndarray, num_points: int
+) -> np.ndarray:
+    """
+    Take the median size of the triangles around each point.
+
+    Parameters
+    ----------
+    triangles : np.ndarray
+        Point indices of the corners. Shape ``(num_triangles, 3)``.
+    triangle_sizes : np.ndarray
+        Size of each triangle, as a length. Shape ``(num_triangles,)``.
+    num_points : int
+        Number of points that were triangulated.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(num_points,)``, NaN for points in no triangle.
+    """
+    node_index = triangles.ravel()
+    sizes = np.repeat(triangle_sizes, 3)
+    order = np.lexsort((sizes, node_index))
+    num_around = np.bincount(node_index, minlength=num_points)
+    first = np.cumsum(num_around) - num_around
+    used = num_around > 0
+    spacing = np.full(num_points, np.nan)
+    spacing[used] = sizes[order][(first + num_around // 2)[used]]
+    return spacing
+
+
+def _triangulate_points(xy: np.ndarray) -> matplotlib.tri.Triangulation:
+    """
+    Triangulate scattered grid points, leaving out gaps between them.
+
+    A Delaunay triangulation covers the convex hull of the points, including
+    any holes and concave parts of the domain. Triangles spanning those have an
+    edge much longer than the spacing of the points around it, and are masked.
+    The spacing is measured separately at each point, so a grid can be refined
+    in parts of the domain.
+
+    Parameters
+    ----------
+    xy : np.ndarray
+        Coordinates of the points. Shape ``(num_grid_nodes, 2)``.
+
+    Returns
+    -------
+    matplotlib.tri.Triangulation
+        The triangulation, with triangles outside the domain masked.
+    """
+    triangulation = matplotlib.tri.Triangulation(xy[:, 0], xy[:, 1])
+    triangles = triangulation.triangles
+    corners = xy[triangles]  # (num_triangles, 3, 2)
+    shortest, middle, longest = np.sort(
+        np.linalg.norm(corners - np.roll(corners, shift=-1, axis=1), axis=-1),
+        axis=1,
+    ).T
+
+    # Estimate the spacing at each point from the shortest nearby edges.
+    spacing = _point_spacing(triangles, shortest, len(xy))
+
+    # Around isolated points even the shortest edge can cross a gap. If it
+    # is too long at two corners, use the typical corner spacing instead so
+    # the gap itself does not inflate the estimate.
+    corner_spacing = np.median(spacing[triangles], axis=1)
+    spans_gap = shortest > _MAX_TRIANGLE_EDGE_RATIO * corner_spacing
+    if spans_gap.any():
+        spacing = _point_spacing(
+            triangles, np.where(spans_gap, corner_spacing, shortest), len(xy)
+        )
+
+    is_drawn = longest <= _MAX_TRIANGLE_EDGE_RATIO * spacing[triangles].max(
+        axis=1
+    )
+
+    # Where points are much closer together in one direction than in the other,
+    # the shortest edges only give the smaller spacing, and every triangle looks
+    # like it spans a gap. The middle edges give the larger spacing. They are
+    # stretched by real gaps, so only use them between points that are all left
+    # out, and only if all of them have a spacing that large. A single point far
+    # away from the others then stays on its own.
+    is_left_out = ~np.isin(np.arange(len(xy)), triangles[is_drawn])
+    larger_spacing = _point_spacing(triangles, middle, len(xy))
+    is_drawn |= (
+        ~spans_gap
+        & is_left_out[triangles].all(axis=1)
+        & (
+            longest
+            <= _MAX_TRIANGLE_EDGE_RATIO * larger_spacing[triangles].min(axis=1)
+        )
+    )
+
+    triangulation.set_mask(~is_drawn)
+    return triangulation
+
+
+@functools.lru_cache(maxsize=4)
+def _triangulate_grid(
+    datastore: BaseDatastore, projection: ccrs.Projection
+) -> matplotlib.tri.Triangulation:
+    """
+    Triangulate the state grid points of a datastore in a map projection.
+
+    Cached since every variable and lead time is drawn on the same points.
+
+    Parameters
+    ----------
+    datastore : BaseDatastore
+        Datastore providing the grid points.
+    projection : cartopy.crs.Projection
+        Projection to triangulate in, normally that of the axes drawn on.
+
+    Returns
+    -------
+    matplotlib.tri.Triangulation
+        The triangulation, see `_triangulate_points`.
+    """
+    lons_lats = datastore.get_lat_lon("state")
+    points = projection.transform_points(
+        ccrs.PlateCarree(), lons_lats[:, 0], lons_lats[:, 1]
+    )
+    return _triangulate_points(points[:, :2])
+
+
+def _draw_field(
+    ax: GeoAxes,
+    values: np.ndarray,
+    datastore: BaseDatastore,
+    any_corner: bool = False,
+    **kwargs: Any,
+) -> matplotlib.collections.Collection:
+    """
+    Draw one value per grid point, on any type of grid.
+
+    Parameters
+    ----------
+    ax : cartopy.mpl.geoaxes.GeoAxes
+        The axis to draw on.
+    values : np.ndarray
+        Shape ``(num_grid_nodes,)``, in ``grid_index`` order. NaN values are
+        left out.
+    datastore : BaseDatastore
+        The datastore containing metadata about the grid.
+    any_corner : bool
+        Draw a triangle if any of its corners has a value, coloured by the
+        largest one, instead of only if all of them do. Makes no difference on
+        a rectilinear grid.
+    **kwargs
+        Colour options passed on to matplotlib.
+
+    Returns
+    -------
+    matplotlib.collections.Collection
+        Grid cells from ``pcolormesh`` on a rectilinear grid, otherwise
+        triangles between neighbouring points from ``tripcolor``. A triangle
+        is coloured by the mean of its corners, unless `any_corner` is set.
+    """
+    if not datastore.is_on_rectilinear_grid:
+        triangulation = _triangulate_grid(datastore, ax.projection)
+        corner_values = values[triangulation.triangles]
+        return ax.tripcolor(
+            triangulation,
+            facecolors=(
+                np.fmax.reduce(corner_values, axis=1)
+                if any_corner
+                else corner_values.mean(axis=1)
+            ),
+            **kwargs,
+        )
+
+    lons_lats = datastore.get_lat_lon("state")
+    grid_shape = (
+        datastore.rectilinear_grid_shape.x,
+        datastore.rectilinear_grid_shape.y,
+    )
+    return ax.pcolormesh(
+        lons_lats[:, 0].reshape(grid_shape),
+        lons_lats[:, 1].reshape(grid_shape),
+        values.reshape(grid_shape),
+        transform=ccrs.PlateCarree(),
+        shading="auto",
+        **kwargs,
+    )
+
+
 def plot_on_axis(
     ax: GeoAxes,
     da: xr.DataArray,
@@ -363,7 +555,7 @@ def plot_on_axis(
     cmap: str | matplotlib.colors.Colormap = "plasma",
     boundary_alpha: float | None = None,
     crop_to_interior: bool = False,
-) -> matplotlib.collections.QuadMesh:
+) -> matplotlib.collections.Collection:
     """
     Plot weather state on a projection-aware axis using datastore metadata.
 
@@ -390,8 +582,9 @@ def plot_on_axis(
 
     Returns
     -------
-    matplotlib.collections.QuadMesh
-        The mesh object created by pcolormesh.
+    matplotlib.collections.Collection
+        The drawn field: a mesh from ``pcolormesh`` on a rectilinear grid,
+        otherwise triangles from ``tripcolor``.
     """
     ax.coastlines(resolution="50m")
     ax.add_feature(cfeature.BORDERS, linestyle="-", alpha=0.5)
@@ -407,62 +600,35 @@ def plot_on_axis(
     gl.xlabel_style = {"size": _TICK_SIZE}
     gl.ylabel_style = {"size": _TICK_SIZE}
 
-    lats_lons = datastore.get_lat_lon("state")
-    grid_shape = (
-        datastore.rectilinear_grid_shape.x,
-        datastore.rectilinear_grid_shape.y,
-    )
-    lons = lats_lons[:, 0].reshape(grid_shape)
-    lats = lats_lons[:, 1].reshape(grid_shape)
-
     if isinstance(da, xr.DataArray) and "x" in da.dims and "y" in da.dims:
         da = da.transpose("x", "y")
 
-    values = da.values.reshape(grid_shape)
-
-    mesh = ax.pcolormesh(
-        lons,
-        lats,
-        values,
-        transform=ccrs.PlateCarree(),
-        vmin=vmin,
-        vmax=vmax,
-        cmap=cmap,
-        shading="auto",
+    mesh = _draw_field(
+        ax, da.values.ravel(), datastore, vmin=vmin, vmax=vmax, cmap=cmap
     )
 
     if boundary_alpha is not None:
-        # Overlay boundary mask
-        mask_da = datastore.boundary_mask
-        mask_values = mask_da.values
-        if mask_values.ndim == 2 and mask_values.shape[1] == 1:
-            mask_values = mask_values[:, 0]
-        mask_2d = mask_values.reshape(grid_shape)
-
         # Create overlay: 1 where boundary, NaN where interior
-        overlay = np.where(mask_2d == 1, 1.0, np.nan)
-
-        ax.pcolormesh(
-            lons,
-            lats,
+        overlay = np.where(
+            datastore.boundary_mask.values.ravel() == 1, 1.0, np.nan
+        )
+        _draw_field(
+            ax,
             overlay,
-            transform=ccrs.PlateCarree(),
+            datastore,
+            # Also fade triangles between boundary and interior points, so
+            # that only those with all corners in the interior are left
+            any_corner=True,
             cmap=matplotlib.colors.ListedColormap([(1, 1, 1, boundary_alpha)]),
-            shading="auto",
         )
 
     if crop_to_interior:
         # Calculate extent of interior
-        mask_da = datastore.boundary_mask
-        mask_values = mask_da.values
-        if mask_values.ndim == 2 and mask_values.shape[1] == 1:
-            mask_values = mask_values[:, 0]
-        mask_2d = mask_values.reshape(grid_shape)
-
-        interior_points = mask_2d == 0
+        interior_points = datastore.boundary_mask.values.ravel() == 0
         if np.any(interior_points):
-            interior_lons = lons[interior_points]
-            interior_lats = lats[interior_points]
+            lons_lats = datastore.get_lat_lon("state")
+            interior_lons = lons_lats[interior_points, 0]
+            interior_lats = lons_lats[interior_points, 1]
 
             min_lon, max_lon = interior_lons.min(), interior_lons.max()
             min_lat, max_lat = interior_lats.min(), interior_lats.max()
