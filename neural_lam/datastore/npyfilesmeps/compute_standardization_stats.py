@@ -61,7 +61,7 @@ class PaddedWeatherDataset(torch.utils.data.Dataset):
 
         Returns
         -------
-        tuple of torch.Tensor
+        ForecastBatch
             The sample, as returned by `WeatherDataset.__getitem__`.
         """
         return self.base_dataset[min(idx, self.total_samples - 1)]

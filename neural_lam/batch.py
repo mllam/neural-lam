@@ -33,7 +33,8 @@ class ForecastBatch(NamedTuple):
     boundary_forcing : torch.Tensor
         Windowed forcing from the boundary datastore, shape
         ``(pred_steps, num_boundary_grid_nodes, num_windowed_boundary_vars)``.
-        Has no features (last dimension 0) without a boundary datastore.
+        Without a boundary datastore the tensor is empty, with shape
+        ``(pred_steps, num_grid_nodes, 0)``.
     target_times : torch.Tensor
         Times of the target steps in nanoseconds since the Unix epoch, dtype
         ``int64``, shape ``(pred_steps,)``.

@@ -197,3 +197,14 @@ def test_boundary_stack_order_matches_module_tiling():
             boundary[..., slots] - model.boundary_mean[feature]
         ) / model.boundary_std[feature]
         assert torch.allclose(norm_boundary[..., slots], expected)
+
+
+def test_batch_that_is_not_forecast_batch_raises():
+    """Plain tuples, as from custom datasets, give an error on what to do."""
+    datastore = DummyDatastore(n_grid_points=25)
+    model = _build_module(datastore)
+    sample = WeatherDataset(datastore, ar_steps=2)[0]
+    batch = next(iter(DataLoader([tuple(sample)], batch_size=1)))
+
+    with pytest.raises(TypeError, match="must return a ForecastBatch"):
+        model.on_after_batch_transfer(batch, 0)

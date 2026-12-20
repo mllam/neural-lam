@@ -393,7 +393,18 @@ class BaseForecastingModule(pl.LightningModule, ABC):
         -------
         ForecastBatch
             The batch with state, forcing and boundary forcing standardized.
+
+        Raises
+        ------
+        TypeError
+            If the dataloader does not return a ``ForecastBatch``.
         """
+        if not isinstance(batch, ForecastBatch):
+            raise TypeError(
+                "The dataloader must return a ForecastBatch, but returned a "
+                f"{type(batch).__name__}. Return a ForecastBatch from "
+                "`__getitem__` in custom datasets."
+            )
         init_states = (batch.init_states - self.state_mean) / self.state_std
         target_states = (batch.target_states - self.state_mean) / self.state_std
         forcing = batch.forcing
