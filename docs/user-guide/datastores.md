@@ -180,7 +180,8 @@ There are three differences to a rectilinear grid:
 - **Graphs:** use `python -m neural_lam.create_graph_with_wmg`, since `neural_lam.create_graph` needs a rectilinear grid.
   The default mesh spacing assumes evenly spread points that fill their bounding box.
   Set `--mesh_node_distance` if that is not the case.
-- **Plots:** triangles much longer than the distance between neighbouring points are left out, so that holes and the area outside a coastline stay empty.
+- **Plots:** triangles with edges much longer than the local point spacing are left out. Grid points that are not part of any remaining triangle, such as isolated ones, are not shown.
+  This approximates gaps in the grid. Small islands and narrow inlets can still be filled in because the points do not specify a coastline.
 
 ### NpyFiles MEPS Datastore - `NpyFilesDatastoreMEPS`
 

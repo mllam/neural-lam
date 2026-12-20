@@ -1059,8 +1059,11 @@ def test_triangulation_of_stretched_grid_leaves_out_gaps():
     """A hole wider than the larger spacing is left out."""
     xy = _regular_points(30, spacing=(5.0, 1.0))
     in_hole = (np.abs(xy / (5.0, 1.0) - 14.5) < 10).all(axis=1)
+    points = xy[~in_hole]
     area = 5.0 * (29 * 29 - 21 * 21)
-    assert 0.95 * area < _drawn_area(xy[~in_hole]) < 1.15 * area
+    assert 0.95 * area < _drawn_area(points) < 1.15 * area
+    # No edge should connect the bottom of the hole to the top.
+    assert (np.ptp(points[_drawn_triangles(points), 1], axis=1) < 21).all()
 
 
 @pytest.mark.parametrize("stations", [[(100, 5)], [(100, 5), (100, 60)]])
@@ -1068,3 +1071,15 @@ def test_triangulation_leaves_out_isolated_points(stations):
     """Points far from the rest do not fill the space in between."""
     xy = np.concatenate([_regular_points(10), stations])
     np.testing.assert_allclose(_drawn_area(xy), 9 * 9)
+
+
+@pytest.mark.parametrize(
+    "stations", [[(10, 10), (11, 11)], [(10, 10), (10, 15)]]
+)
+def test_triangulation_does_not_connect_separate_basins(stations):
+    """Two isolated points between four basins must not bridge the gaps."""
+    grid = _regular_points(4)
+    xy = np.concatenate(
+        [grid, grid + (20, 0), grid + (0, 20), grid + 20, stations]
+    )
+    np.testing.assert_allclose(_drawn_area(xy), 4 * 3 * 3)

@@ -418,9 +418,19 @@ def _triangulate_points(xy: np.ndarray) -> matplotlib.tri.Triangulation:
         axis=1,
     ).T
 
-    # The shortest edge of each triangle around a point is not stretched by a
-    # nearby gap, so the median of these is the spacing at that point
+    # Estimate the spacing at each point from the shortest nearby edges.
     spacing = _point_spacing(triangles, shortest, len(xy))
+
+    # Around isolated points even the shortest edge can cross a gap. If it
+    # is too long at two corners, use the typical corner spacing instead so
+    # the gap itself does not inflate the estimate.
+    corner_spacing = np.median(spacing[triangles], axis=1)
+    spans_gap = shortest > _MAX_TRIANGLE_EDGE_RATIO * corner_spacing
+    if spans_gap.any():
+        spacing = _point_spacing(
+            triangles, np.where(spans_gap, corner_spacing, shortest), len(xy)
+        )
+
     is_drawn = longest <= _MAX_TRIANGLE_EDGE_RATIO * spacing[triangles].max(
         axis=1
     )
@@ -433,9 +443,13 @@ def _triangulate_points(xy: np.ndarray) -> matplotlib.tri.Triangulation:
     # away from the others then stays on its own.
     is_left_out = ~np.isin(np.arange(len(xy)), triangles[is_drawn])
     larger_spacing = _point_spacing(triangles, middle, len(xy))
-    is_drawn |= is_left_out[triangles].all(axis=1) & (
-        longest
-        <= _MAX_TRIANGLE_EDGE_RATIO * larger_spacing[triangles].min(axis=1)
+    is_drawn |= (
+        ~spans_gap
+        & is_left_out[triangles].all(axis=1)
+        & (
+            longest
+            <= _MAX_TRIANGLE_EDGE_RATIO * larger_spacing[triangles].min(axis=1)
+        )
     )
 
     triangulation.set_mask(~is_drawn)
