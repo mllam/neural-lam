@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add selective pretrained component initialization and freezing for GraphLAM
+  transfer learning [\#856](https://github.com/mllam/neural-lam/pull/856)
+  @Karvy-Singh
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 
@@ -30,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require PyTorch Lightning 2.6.0 or newer and explicitly enable full loading
+  only on trusted checkpoint calls, including training resume and evaluation
+  [\#856](https://github.com/mllam/neural-lam/pull/856) @Karvy-Singh
+
 - Rename the `InteractionNet` and `PropagationNet` parameter `input_dim` to
   `feature_dim` to reflect that it defines both input and output representation
   widths [\#864](https://github.com/mllam/neural-lam/pull/864) @Karvy-Singh
@@ -39,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rename datastore property `grid_shape_state` to `rectilinear_grid_shape` [\#826](https://github.com/mllam/neural-lam/pull/826) @raaj-2222
 
 ### Fixed
+
+- Create evaluation run directories even when no example predictions are
+  requested, so metric plots can be saved
+  [\#856](https://github.com/mllam/neural-lam/pull/856) @Karvy-Singh
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
