@@ -118,6 +118,51 @@ class StepPredictor(nn.Module, ABC):
             self.grid_output_dim = num_state_vars
 
         (self.num_grid_nodes, _) = self.grid_static_features.shape
+        self.register_load_state_dict_pre_hook(
+            self._restore_legacy_clamping_bounds
+        )
+
+    def _restore_legacy_clamping_bounds(
+        self,
+        _module: nn.Module,
+        state_dict: dict[str, object],
+        prefix: str,
+        *_args: object,
+    ) -> None:
+        """Keep recomputed bounds when loading a legacy single-feature model.
+
+        Parameters
+        ----------
+        _module : nn.Module
+            Module receiving the checkpoint.
+        state_dict : dict
+            Mutable copy of the checkpoint entries for this module.
+        prefix : str
+            Prefix for this module's state dict keys.
+        *_args : object
+            Additional PyTorch load hook arguments.
+        """
+        if self.state_mean.shape[-1] != 1:
+            return
+
+        bounds = {}
+        for name in (
+            "sigmoid_lower_lims",
+            "sigmoid_upper_lims",
+            "softplus_lower_lims",
+            "softplus_upper_lims",
+        ):
+            current = self._buffers.get(name)
+            if current is None or current.shape != (self.num_grid_nodes, 1):
+                continue
+            key = prefix + name
+            saved = state_dict.get(key)
+            if not isinstance(saved, torch.Tensor) or saved.shape != (1,):
+                return
+            bounds[key] = current
+
+        # The old grid-first indexing used only the first cell's statistics.
+        state_dict.update(bounds)
 
     @property
     def predicts_std(self) -> bool:

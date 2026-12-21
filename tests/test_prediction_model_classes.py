@@ -794,3 +794,108 @@ def test_step_predictor_loads_legacy_per_feature_clamping_buffers():
     }
     torch.testing.assert_close(predictor.state_dict(), legacy_state_dict)
     predictor.load_state_dict(legacy_state_dict, strict=True)
+
+
+def _single_feature_clamping_predictor(
+    monkeypatch, layout="grid-first", mode="two-sided"
+):
+    """Build a single-feature predictor with distinct bounds across the grid."""
+    datastore = NoStaticDummyDatastore(n_grid_points=4)
+    datastore.ds = datastore.ds.isel(state_feature=slice(1))
+    (feature,) = datastore.get_vars_names("state")
+    dims = ("grid_index", "state_feature")
+    stats = xr.Dataset(
+        {
+            "state_mean": (dims, [[1.0], [2.0], [4.0], [8.0]]),
+            "state_std": (dims, [[1.0], [2.0], [2.0], [4.0]]),
+        },
+        coords={"state_feature": [feature]},
+    )
+    if layout == "feature-first":
+        stats = stats.transpose("state_feature", "grid_index")
+    monkeypatch.setattr(
+        datastore, "get_standardization_dataarray", lambda category: stats
+    )
+    predictor = MockStepPredictor(
+        datastore,
+        output_clamping_lower={feature: 0.0} if mode != "upper" else {},
+        output_clamping_upper={feature: 10.0} if mode != "lower" else {},
+    )
+    predictor.prepare_clamping_params(datastore)
+    return predictor
+
+
+@pytest.mark.parametrize("layout", ["grid-first", "feature-first"])
+@pytest.mark.parametrize("mode", ["lower", "upper", "two-sided"])
+def test_step_predictor_loads_legacy_and_modern_per_grid_bounds(
+    monkeypatch, layout, mode
+):
+    """Keep recomputed bounds for legacy loads and restore modern bounds."""
+    predictor = _single_feature_clamping_predictor(monkeypatch, layout, mode)
+    model = torch.nn.ModuleDict({"predictor": predictor})
+    lower = torch.tensor([[-1.0], [-1.0], [-2.0], [-2.0]])
+    upper = torch.tensor([[9.0], [4.0], [3.0], [0.5]])
+    expected_bounds = {
+        "lower": {"predictor.softplus_lower_lims": lower},
+        "upper": {"predictor.softplus_upper_lims": upper},
+        "two-sided": {
+            "predictor.sigmoid_lower_lims": lower,
+            "predictor.sigmoid_upper_lims": upper,
+        },
+    }[mode]
+    legacy = model.state_dict()
+    for key, bound in expected_bounds.items():
+        # Old grid-first indexing saved one bound based on the first cell.
+        legacy[key] = bound[0].clone()
+
+    model.load_state_dict(legacy, strict=True)
+    for key, bound in expected_bounds.items():
+        torch.testing.assert_close(model.state_dict()[key], bound)
+        torch.testing.assert_close(legacy[key], bound[0])
+
+    modern = model.state_dict()
+    for key, bound in expected_bounds.items():
+        modern[key] = bound + 0.25
+    model.load_state_dict(modern, strict=True)
+    for key in expected_bounds:
+        torch.testing.assert_close(model.state_dict()[key], modern[key])
+
+
+@pytest.mark.parametrize(
+    "key,replacement,error",
+    [
+        ("unrelated", torch.zeros(1), "size mismatch for unrelated"),
+        ("linear.weight", torch.zeros(1, 1), "size mismatch for linear.weight"),
+        ("linear.bias", None, "Missing key"),
+        ("predictor.sigmoid_lower_lims", None, "Missing key"),
+        (
+            "predictor.sigmoid_upper_lims",
+            torch.zeros(2),
+            "size mismatch for predictor.sigmoid_upper_lims",
+        ),
+        (
+            "predictor.sigmoid_upper_lims",
+            torch.zeros(4, 1),
+            "size mismatch for predictor.sigmoid_lower_lims",
+        ),
+    ],
+)
+def test_legacy_per_grid_bounds_preserve_strict_loading(
+    monkeypatch, key, replacement, error
+):
+    """Keep strict checks for unrelated keys and invalid bound shapes."""
+    predictor = _single_feature_clamping_predictor(monkeypatch)
+    model = torch.nn.ModuleDict(
+        {"predictor": predictor, "linear": torch.nn.Linear(2, 1)}
+    )
+    model.register_buffer("unrelated", torch.zeros(2))
+    legacy = model.state_dict()
+    for bound in ("sigmoid_lower_lims", "sigmoid_upper_lims"):
+        name = f"predictor.{bound}"
+        legacy[name] = legacy[name][0].clone()
+    if replacement is None:
+        del legacy[key]
+    else:
+        legacy[key] = replacement
+    with pytest.raises(RuntimeError, match=error):
+        model.load_state_dict(legacy, strict=True)
