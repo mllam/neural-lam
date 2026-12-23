@@ -1,4 +1,4 @@
-"""Regression tests for ``processor_layers`` validation in hierarchical models."""
+"""Regression tests for processor_layers validation in hierarchical models."""
 
 # Standard library
 from pathlib import Path
