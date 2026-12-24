@@ -39,7 +39,8 @@ class Dataset:
         var_longnames: A list of long, descriptive names for each variable.
         num_forcing_features: The number of forcing features in the dataset.
         num_timesteps: The number of timesteps per analysis sample.
-        step_length: The time delta between consecutive timesteps.
+        step_length: The time delta between consecutive timesteps (as an
+            explicit duration string such as ``PT1H`` in YAML).
         num_ensemble_members: The number of ensemble members in the dataset.
         remove_state_features_with_index: Indices of state features to drop
         when loading the dataset.

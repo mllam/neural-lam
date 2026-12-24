@@ -21,6 +21,7 @@ import numpy as np
 import parse
 import torch
 import xarray as xr
+import yaml
 from xarray.core.dataarray import DataArray
 
 # Local
@@ -192,9 +193,30 @@ class NpyFilesDatastoreMEPS(BaseDatastore):
         config_path : str or Path
             The path to the configuration file for the datastore.
 
+        Raises
+        ------
+        ValueError
+            If ``dataset.step_length`` in the YAML configuration is a bare
+            number rather than an explicit duration string.
+
         """
         self._config_path = Path(config_path)
         self._root_path = self._config_path.parent
+        with self._config_path.open("r", encoding="utf-8") as f:
+            raw_config = yaml.safe_load(f)
+        if isinstance(raw_config, dict) and isinstance(
+            dataset_cfg := raw_config.get("dataset"), dict
+        ):
+            raw_step_length = dataset_cfg.get("step_length")
+            if isinstance(raw_step_length, (int, float)) and not isinstance(
+                raw_step_length, bool
+            ):
+                raise ValueError(
+                    "NpyFilesDatastoreMEPS requires `dataset.step_length` to "
+                    "be an explicit duration (for example `PT1H` or "
+                    f"`01:00:00`), not a bare number ({raw_step_length!r}), "
+                    "which dataclass-wizard interprets as seconds."
+                )
         self._config = (  # ty: ignore[invalid-assignment]
             NpyDatastoreConfig.from_yaml_file(self._config_path)
         )

@@ -222,7 +222,7 @@ dataset:
   - m\textsuperscript{2}/s\textsuperscript{2}
   num_timesteps: 65
   num_ensemble_members: 2
-  step_length: 3
+  step_length: PT1H
   remove_state_features_with_index: [15]
 grid_shape_state:
 - 268
@@ -236,6 +236,8 @@ projection:
     - 63.3
     - 63.3
 ```
+
+Specify `dataset.step_length` as an explicit duration string (such as `PT1H` for 1-hourly steps); bare integers are rejected because `dataclass-wizard` interprets them as seconds.
 
 Which you can then use in a neural-lam configuration file like this:
 
