@@ -106,18 +106,29 @@ def test_epoch_metrics_root_after_averaging_and_restore_units(
     torch.testing.assert_close(captured[f"{prefix}_crps_ens"], mean * state_std)
 
 
-def test_single_member_evaluation_keeps_mean_error(evaluation):
-    model, batch, ensemble = evaluation
+@pytest.mark.parametrize("phase", ["val", "test"])
+def test_single_member_evaluation_keeps_mean_error(evaluation, phase):
+    """Single-member evaluation logs exact interior-node MSE without CRPS."""
+    base_model, batch, ensemble = evaluation
+    single_member = ensemble[:, :1]
+    target = batch[1]
     model = ProbabilisticForecastingModule(
-        model.forecaster,
-        model.hparams.config,
-        model.datastore,
+        base_model.forecaster,
+        base_model.hparams.config,
+        base_model.datastore,
         eval_ensemble_size=1,
     )
+    mask = model.interior_mask_bool
     model.log_dict = Mock()
-    model.forecaster.sample_ensemble = Mock(
-        return_value=(ensemble[:, :1], None)
-    )
-    model.validation_step(batch, 0)
-    assert set(model.val_metrics) == {"ens_mse"}
-    assert torch.isfinite(model.val_metrics["ens_mse"][0]).all()
+    model.forecaster.sample_ensemble = Mock(return_value=(single_member, None))
+    if phase == "val":
+        model.validation_step(batch, 0)
+        collected = model.val_metrics
+    else:
+        model.test_step(batch, 0)
+        collected = model.test_metrics
+    expected_mse = (single_member[:, 0] - target).square()[:, :, mask].mean(-2)
+    assert set(collected) == {"ens_mse"}
+    assert collected["ens_mse"][0].shape == (2, 4, 5)
+    torch.testing.assert_close(collected["ens_mse"][0], expected_mse)
+    assert model.forecaster.sample_ensemble.call_args.kwargs["num_members"] == 1
