@@ -301,12 +301,18 @@ class DeterministicForecastingModule(BaseForecastingModule):
                 prediction.shape[0],
                 self.n_example_pred - self.plotted_examples,
             )
+            # `--eval val` runs Lightning's test loop on a datamodule whose
+            # `eval_split` is `"val"`, so look up the active split from it.
+            datamodule = getattr(self.trainer, "datamodule", None)
+            eval_split = getattr(datamodule, "eval_split", None)
+            if not isinstance(eval_split, str):
+                eval_split = "test"
 
             self.plot_examples(
                 batch,
                 n_additional_examples,
                 prediction=prediction,
-                split="test",
+                split=eval_split,
             )
 
     def on_test_epoch_end(self) -> None:
