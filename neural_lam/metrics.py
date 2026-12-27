@@ -124,6 +124,11 @@ def wmse(
         ``(..., num_variables)``, ``(..., N)``, or ``(..., N, num_variables)``
         depending on ``average_grid`` and ``sum_vars``.
     """
+    # Avoid overflow and underflow in intermediate half-precision arithmetic.
+    half = pred.dtype == target.dtype == pred_std.dtype == torch.float16
+    if half:
+        pred, target, pred_std = pred.float(), target.float(), pred_std.float()
+
     entry_mse = torch.nn.functional.mse_loss(
         pred, target, reduction="none"
     )  # (..., num_grid_nodes, num_variables)
@@ -131,12 +136,13 @@ def wmse(
         pred_std**2
     )  # (..., num_grid_nodes, num_variables)
 
-    return mask_and_reduce_metric(
+    result = mask_and_reduce_metric(
         entry_mse_weighted,
         mask=mask,
         average_grid=average_grid,
         sum_vars=sum_vars,
     )
+    return result.half() if half else result
 
 
 def mse(
