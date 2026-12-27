@@ -376,6 +376,11 @@ def crps_gauss(
         ``(..., num_variables)``, ``(..., N)``, or ``(..., N, num_variables)``
         depending on ``average_grid`` and ``sum_vars``.
     """
+    # Avoid overflow and underflow in intermediate half-precision arithmetic.
+    half = pred.dtype == target.dtype == pred_std.dtype == torch.float16
+    if half:
+        pred, target, pred_std = pred.float(), target.float(), pred_std.float()
+
     std_normal = torch.distributions.Normal(
         torch.zeros((), device=pred.device), torch.ones((), device=pred.device)
     )
@@ -386,12 +391,12 @@ def crps_gauss(
     entry_crps = -pred_std * (
         torch.pi ** (-0.5)
         - 2 * torch.exp(std_normal.log_prob(target_standard))
-        - target_standard * (2 * std_normal.cdf(target_standard) - 1)
-    )  # (..., num_grid_nodes, num_variables)
+    ) + (target - pred) * (2 * std_normal.cdf(target_standard) - 1)  # (..., num_grid_nodes, num_variables)
 
-    return mask_and_reduce_metric(
+    result = mask_and_reduce_metric(
         entry_crps, mask=mask, average_grid=average_grid, sum_vars=sum_vars
     )
+    return result.half() if half else result
 
 
 def crps_ens(
