@@ -635,3 +635,15 @@ def test_boundary_datastore_example_shapes():
     # The boundary crops the interior in time, the last sample's boundary
     # window must still be in range
     dataset[len(dataset) - 1]
+
+
+def test_setup_validate_creates_only_val_dataset():
+    dm = WeatherDataModule(
+        DummyDatastore(n_grid_points=100), ar_steps_eval=2, num_workers=0
+    )
+    dm.setup(stage="validate")
+
+    assert dm.train_dataset is None
+    assert dm.test_dataset is None
+    assert dm.val_dataset.ar_steps == 2
+    next(iter(dm.val_dataloader()))
