@@ -638,6 +638,7 @@ def test_boundary_datastore_example_shapes():
 
 
 def test_setup_validate_creates_only_val_dataset():
+    """``setup("validate")`` prepares only the validation dataset."""
     dm = WeatherDataModule(
         DummyDatastore(n_grid_points=100), ar_steps_eval=2, num_workers=0
     )
