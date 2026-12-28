@@ -1215,9 +1215,10 @@ class WeatherDataModule(pl.LightningDataModule):
         Parameters
         ----------
         stage : str or None, optional
-            Trainer stage identifier (``"fit"``/``"test"``/``None``). When
-            ``None``, both the training split and the validation/test
-            evaluation splits are prepared.
+            Trainer stage identifier
+            (``"fit"``/``"validate"``/``"test"``/``None``). When ``None``, both
+            the training split and the validation/test evaluation splits are
+            prepared.
         """
         shared_kwargs: dict[str, Any] = {
             "num_past_forcing_steps": self.num_past_forcing_steps,
@@ -1227,13 +1228,15 @@ class WeatherDataModule(pl.LightningDataModule):
             "datastore_boundary": self._datastore_boundary,
             "load_single_member": self.load_single_member,
         }
-        if stage == "fit" or stage is None:
+        if stage in ("fit", None):
             self.train_dataset = WeatherDataset(
                 datastore=self._datastore,
                 split="train",
                 ar_steps=self.ar_steps_train,
                 **shared_kwargs,
             )
+
+        if stage in ("fit", "validate", None):
             self.val_dataset = WeatherDataset(
                 datastore=self._datastore,
                 split="val",
@@ -1241,7 +1244,7 @@ class WeatherDataModule(pl.LightningDataModule):
                 **shared_kwargs,
             )
 
-        if stage == "test" or stage is None:
+        if stage in ("test", None):
             self.test_dataset = WeatherDataset(
                 datastore=self._datastore,
                 split=self.eval_split,
