@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix `WeatherDataModule.setup("validate")` not instantiating `val_dataset`, which caused `val_dataloader()` to raise `AssertionError`
+- Fix `WeatherDataModule.setup("validate")` not instantiating `val_dataset`, which caused `val_dataloader()` to raise `AssertionError` [\#973](https://github.com/mllam/neural-lam/pull/973) @Dhruv-Kumar-Singh
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
