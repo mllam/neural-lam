@@ -56,7 +56,6 @@ def _(mo):
     os.environ["WANDB_MODE"] = "offline"
 
     # Third-party
-    import fsspec
     import matplotlib
     import mllam_data_prep
     import numpy as np
@@ -83,7 +82,6 @@ def _(mo):
         api,
         config_path,
         example_dir,
-        fsspec,
         load_config_and_datastore,
         mllam_data_prep,
         neural_lam,
@@ -148,11 +146,9 @@ def _(mo):
 
 
 @app.cell
-def _(example_dir, fsspec, mllam_data_prep, xr):
+def _(example_dir, mllam_data_prep, xr):
     _zarr_path = example_dir / "danra.datastore.zarr"
     if not _zarr_path.exists():
-        # zarr 3 reads the remote inputs through an async https filesystem
-        fsspec.config.conf["https"] = {"asynchronous": True}
         mllam_data_prep.create_dataset_zarr(
             fp_config=example_dir / "danra.datastore.yaml"
         )
