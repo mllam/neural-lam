@@ -336,6 +336,8 @@ This release introduces new features including GIF animation support, wandb run 
 
 - Fix Slack domain link [\#288](https://github.com/mllam/neural-lam/pull/288) @sadamov
 
+- Fix DANRA example loading with Zarr 3 by prefixing the four cached HTTPS input URLs with `asyncwrapper::` and removing global fsspec async configuration [#970](https://github.com/mllam/neural-lam/pull/970) @Pallavi-kr6
+
 ### Maintenance
 
 - Update PR template to clarify milestone/roadmap requirement and maintenance changes [\#186](https://github.com/mllam/neural-lam/pull/186) @joeloskarsson
