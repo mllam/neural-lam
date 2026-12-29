@@ -2,6 +2,7 @@
 
 # Standard library
 import os
+import tempfile
 from pathlib import Path
 
 # Third-party
@@ -114,8 +115,12 @@ class CustomMLFlowLogger(pl.loggers.MLFlowLogger):
         # mlflow.log_image should do this automatically, but is buggy
         for i, fig in enumerate(images):
             img_key = f"{key}_{i}" if len(images) > 1 else key
-            temporary_image = os.path.join(self.save_dir, f"{img_key}.png")
+            temporary_image: str | None = None
             try:
+                with tempfile.NamedTemporaryFile(
+                    dir=self.save_dir, suffix=".png", delete=False
+                ) as tmp_file:
+                    temporary_image = tmp_file.name
                 fig.savefig(temporary_image)
                 with Image.open(temporary_image) as img:
                     mlflow.log_image(img, f"{img_key}.png")
@@ -123,5 +128,5 @@ class CustomMLFlowLogger(pl.loggers.MLFlowLogger):
                 logger.error("Error logging image\nSet AWS credentials")
                 raise
             finally:
-                if Path(temporary_image).exists():
+                if temporary_image is not None and Path(temporary_image).exists():
                     Path(temporary_image).unlink()
