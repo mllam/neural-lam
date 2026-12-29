@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix `fractional_plot_bundle` docstring describing `fraction` as a denominator of the figure width, when it is a multiplier applied to both the width and the height [\#774](https://github.com/mllam/neural-lam/pull/774) @nikhil3495
 
+- Fix DANRA example loading with Zarr 3 by prefixing the four cached HTTPS input URLs with `asyncwrapper::` and removing global fsspec async configuration [#970](https://github.com/mllam/neural-lam/pull/970) @Pallavi-kr6
+
 ### Maintenance
 
 - Speed up the training tests by trimming Lightning Trainer and DataLoader overhead, and test the spawned DataLoader workers separately [\#812](https://github.com/mllam/neural-lam/pull/812) @Karvy-Singh
