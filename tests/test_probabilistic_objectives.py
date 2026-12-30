@@ -148,3 +148,67 @@ def test_probabilistic_losses_support_pred_std_broadcasting():
             sum_vars=False,
         ),
     )
+
+
+@pytest.mark.parametrize("scale", [300.0, 1e-4])
+def test_nll_half_extreme_positive_scales_finite_and_differentiable(scale):
+    pred = torch.full((1, 1, 1), scale, dtype=torch.float16, requires_grad=True)
+    target = torch.zeros_like(pred)
+    std = torch.full_like(pred, scale, requires_grad=True)
+
+    loss = nll(pred, target, std).sum()
+    pred_fp32 = pred.detach().float().requires_grad_(True)
+    std_fp32 = std.detach().float().requires_grad_(True)
+    expected = nll(pred_fp32, target.float(), std_fp32).sum()
+
+    assert loss.dtype == torch.float16
+    assert torch.isfinite(loss)
+    torch.testing.assert_close(loss, expected.half(), rtol=1e-2, atol=1e-2)
+
+    dp, ds = torch.autograd.grad(loss, (pred, std))
+    dp_ref, ds_ref = torch.autograd.grad(expected, (pred_fp32, std_fp32))
+    assert torch.isfinite(dp)
+    assert torch.isfinite(ds)
+    torch.testing.assert_close(dp, dp_ref.half(), rtol=1e-2, atol=1e-2)
+    torch.testing.assert_close(ds, ds_ref.half(), rtol=1e-2, atol=1e-2)
+
+
+def test_nll_half_subnormal_scale_value_matches_fp32():
+    scale = 2**-24
+    pred = torch.full((1, 1, 1), scale, dtype=torch.float16)
+    target = torch.zeros_like(pred)
+    std = torch.full_like(pred, scale)
+
+    loss = nll(pred, target, std)
+    expected = nll(pred.float(), target.float(), std.float())
+
+    assert loss.dtype == torch.float16
+    assert torch.isfinite(loss)
+    torch.testing.assert_close(loss, expected.half(), rtol=1e-2, atol=1e-2)
+
+
+def test_nll_half_mixed_dtypes_does_not_overflow():
+    pred = torch.full((1, 1, 1), 300.0, dtype=torch.float16)
+    std = torch.full_like(pred, 300.0)
+    target = torch.zeros((1, 1, 1), dtype=torch.float32)
+
+    loss = nll(pred, target, std)
+    expected = nll(pred.float(), target, std.float())
+
+    assert loss.dtype == torch.float32
+    torch.testing.assert_close(loss, expected)
+
+
+@pytest.mark.parametrize("amp_dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("scale", [300.0, 1e-4])
+def test_nll_half_under_autocast_keeps_fp32(amp_dtype, scale):
+    pred = torch.full((1, 1, 1), scale, dtype=torch.float16)
+    target = torch.zeros_like(pred)
+    std = torch.full_like(pred, scale)
+
+    with torch.autocast("cpu", dtype=amp_dtype):
+        loss = nll(pred, target, std)
+
+    expected = nll(pred.float(), target.float(), std.float())
+    assert loss.dtype == torch.float32
+    torch.testing.assert_close(loss, expected)

@@ -288,6 +288,30 @@ def mae(
     )
 
 
+def _is_autocast_active(device_type: str) -> bool:
+    """Return whether AMP autocast is active for ``device_type``.
+
+    Parameters
+    ----------
+    device_type : str
+        PyTorch device type (e.g. ``"cpu"`` or ``"cuda"``).
+
+    Returns
+    -------
+    bool
+        ``True`` if automatic mixed precision is currently enabled.
+    """
+    if hasattr(torch.amp.autocast_mode, "is_autocast_available"):
+        return torch.amp.autocast_mode.is_autocast_available(
+            device_type
+        ) and torch.is_autocast_enabled(device_type)
+    if device_type == "cpu":  # PyTorch 2.3 compatibility
+        return torch.is_autocast_cpu_enabled()
+    if device_type == "cuda":
+        return torch.is_autocast_enabled()
+    return False
+
+
 def nll(
     pred: torch.Tensor,
     target: torch.Tensor,
@@ -324,17 +348,35 @@ def nll(
     torch.Tensor
         Reduced metric values. Shape is one of ``(...,)``,
         ``(..., num_variables)``, ``(..., N)``, or ``(..., N, num_variables)``
-        depending on ``average_grid`` and ``sum_vars``.
+        depending on ``average_grid`` and ``sum_vars``. With ``float16``
+        inputs, intermediate arithmetic runs in at least ``float32``; the
+        result retains ``float32`` under autocast and restores ``float16``
+        otherwise when all inputs are ``float16``.
     """
+    # Avoid overflow and underflow in Normal.log_prob's squared terms in FP16.
+    out_dtype = torch.promote_types(
+        torch.promote_types(pred.dtype, target.dtype), pred_std.dtype
+    )
+    restore_half = False
+    if torch.float16 in (pred.dtype, target.dtype, pred_std.dtype):
+        restore_half = out_dtype == torch.float16 and not _is_autocast_active(
+            pred.device.type
+        )
+        calc_dtype = torch.promote_types(out_dtype, torch.float32)
+        pred = pred.to(calc_dtype)
+        target = target.to(calc_dtype)
+        pred_std = pred_std.to(calc_dtype)
+
     # Broadcast pred_std if shaped (num_variables,) via distribution internals
     dist = torch.distributions.Normal(
         pred, pred_std
     )  # (..., num_grid_nodes, num_variables)
     entry_nll = -dist.log_prob(target)  # (..., num_grid_nodes, num_variables)
 
-    return mask_and_reduce_metric(
+    result = mask_and_reduce_metric(
         entry_nll, mask=mask, average_grid=average_grid, sum_vars=sum_vars
     )
+    return result.half() if restore_half else result
 
 
 def crps_gauss(
