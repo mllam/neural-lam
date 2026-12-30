@@ -123,7 +123,27 @@ def wmse(
         Reduced metric values. Shape is one of ``(...,)``,
         ``(..., num_variables)``, ``(..., N)``, or ``(..., N, num_variables)``
         depending on ``average_grid`` and ``sum_vars``.
+        With matching FP16 inputs, intermediate arithmetic is FP32.
+        The result retains FP32 under autocast, and FP16 otherwise.
     """
+    # Avoid overflow and underflow in intermediate half-precision arithmetic.
+    half = pred.dtype == target.dtype == pred_std.dtype == torch.float16
+    restore_half = half
+    if half:
+        # MSE is computed in FP32 by autocast, so preserve that output
+        # dtype rather than narrowing a finite result back to FP16.
+        device_type = pred.device.type
+        if hasattr(torch.amp.autocast_mode, "is_autocast_available"):
+            restore_half = not (
+                torch.amp.autocast_mode.is_autocast_available(device_type)
+                and torch.is_autocast_enabled(device_type)
+            )
+        elif device_type == "cpu":  # PyTorch 2.3 compatibility
+            restore_half = not torch.is_autocast_cpu_enabled()
+        elif device_type == "cuda":
+            restore_half = not torch.is_autocast_enabled()
+        pred, target, pred_std = pred.float(), target.float(), pred_std.float()
+
     entry_mse = torch.nn.functional.mse_loss(
         pred, target, reduction="none"
     )  # (..., num_grid_nodes, num_variables)
@@ -131,12 +151,13 @@ def wmse(
         pred_std**2
     )  # (..., num_grid_nodes, num_variables)
 
-    return mask_and_reduce_metric(
+    result = mask_and_reduce_metric(
         entry_mse_weighted,
         mask=mask,
         average_grid=average_grid,
         sum_vars=sum_vars,
     )
+    return result.half() if restore_half else result
 
 
 def mse(
