@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 
 # Third-party
+import dask
 import numpy as np
 import pytorch_lightning as pl
 import torch
@@ -818,7 +819,7 @@ class WeatherDataset(torch.utils.data.Dataset):
         )
 
     def _build_item_dataarrays(
-        self, idx: int
+        self, idx: int, *, load: bool = True
     ) -> tuple[
         xr.DataArray, xr.DataArray, xr.DataArray, xr.DataArray, xr.DataArray
     ]:
@@ -830,6 +831,8 @@ class WeatherDataset(torch.utils.data.Dataset):
         ----------
         idx : int
             The index of the sample to create the dataarrays for.
+        load : bool
+            Load arrays eagerly, or leave them lazy for grouped computation.
 
         Returns
         -------
@@ -901,12 +904,12 @@ class WeatherDataset(torch.utils.data.Dataset):
         else:
             da_boundary_windowed = None
 
-        # load the data into memory
-        da_state.load()
-        if da_forcing is not None:
-            da_forcing_windowed.load()
-        if da_boundary_windowed is not None:
-            da_boundary_windowed.load()
+        if load:
+            da_state.load()
+            if da_forcing is not None:
+                da_forcing_windowed.load()
+            if da_boundary_windowed is not None:
+                da_boundary_windowed.load()
 
         da_init_states = da_state.isel(time=slice(0, 2))
         da_target_states = da_state.isel(time=slice(2, None))
@@ -940,6 +943,18 @@ class WeatherDataset(torch.utils.data.Dataset):
             da_boundary_windowed,
             da_target_times,
         )
+
+    def _normalize_index(self, idx: int) -> int:
+        """Normalize a Python sequence index and reject out-of-range samples."""
+        n_samples = len(self)
+        if idx < 0:
+            idx += n_samples
+        if not 0 <= idx < n_samples:
+            raise IndexError(
+                f"index {idx} out of range for WeatherDataset of length "
+                f"{n_samples}"
+            )
+        return idx
 
     def __getitem__(  # ty: ignore[invalid-method-override]
         self, idx: int
@@ -980,22 +995,23 @@ class WeatherDataset(torch.utils.data.Dataset):
             Times of the target steps, shape ``(pred_steps,)``.
 
         """
-        n_samples = len(self)
-        if idx < 0:
-            idx += n_samples
-        if not 0 <= idx < n_samples:
-            raise IndexError(
-                f"index {idx} out of range for WeatherDataset of length "
-                f"{n_samples}"
-            )
+        idx = self._normalize_index(idx)
+        return self._item_to_tensors(self._build_item_dataarrays(idx=idx))
 
+    @staticmethod
+    def _item_to_tensors(
+        arrays: tuple[xr.DataArray, ...],
+    ) -> tuple[
+        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
+    ]:
+        """Copy loaded arrays into independent sample tensors."""
         (
             da_init_states,
             da_target_states,
             da_forcing_windowed,
             da_boundary_windowed,
             da_target_times,
-        ) = self._build_item_dataarrays(idx=idx)
+        ) = arrays
 
         tensor_dtype = torch.float32
 
@@ -1020,6 +1036,35 @@ class WeatherDataset(torch.utils.data.Dataset):
         # target_times: (pred_steps,)
 
         return init_states, target_states, forcing, boundary, target_times
+
+    def __getitems__(
+        self, indices: list[int]
+    ) -> list[
+        tuple[
+            torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
+        ]
+    ]:
+        """Fetch samples in order, sharing lazy loads in groups of at most 16.
+
+        This implements PyTorch's optional batch-fetch protocol. Work is local
+        to this call; no sample cache or change to sampling order is introduced.
+        """
+        result = []
+        for start in range(0, len(indices), 16):
+            samples = [
+                self._build_item_dataarrays(
+                    self._normalize_index(idx), load=False
+                )
+                for idx in indices[start : start + 16]
+            ]
+            loaded = dask.compute(
+                *(array for sample in samples for array in sample)
+            )
+            result.extend(
+                self._item_to_tensors(loaded[i : i + 5])
+                for i in range(0, len(loaded), 5)
+            )
+        return result
 
     def __iter__(
         self,
