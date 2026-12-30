@@ -8,6 +8,43 @@ import torch
 from neural_lam.metrics import crps_ens, crps_ens_fair, mask_and_reduce_metric
 
 
+@pytest.mark.parametrize(
+    "dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64]
+)
+@pytest.mark.parametrize("members", [2, 256, 512])
+@pytest.mark.parametrize("alpha", [0.0, 0.95, 1.0])
+@pytest.mark.parametrize("chunk_size", [None, 1])
+def test_crps_low_precision_matches_quantized_pairwise(
+    dtype, members, alpha, chunk_size
+):
+    """Low-precision ensembles retain finite pairwise scores and gradients."""
+    pred = (
+        torch.linspace(-20, 20, 2 * members)
+        .reshape(2, members, 1, 1)
+        .to(dtype)
+        .requires_grad_()
+    )
+    target = torch.zeros(2, 1, 1, dtype=dtype)
+    quantized = pred.detach().double()
+    pairs = (quantized.unsqueeze(2) - quantized.unsqueeze(1)).abs().sum((1, 2))
+    expected = quantized.abs().mean(1) - pairs * (members - 1 + alpha) / (
+        2 * members**2 * (members - 1)
+    )
+    actual = crps_ens(
+        pred,
+        target,
+        afc_alpha=alpha,
+        chunk_size=chunk_size,
+        average_grid=False,
+        sum_vars=False,
+    )
+    assert actual.dtype == dtype
+    assert torch.isfinite(actual).all()
+    torch.testing.assert_close(actual, expected.to(dtype))
+    actual.sum().backward()
+    assert torch.isfinite(pred.grad).all()
+
+
 @pytest.mark.parametrize("members", [2, 3, 5])
 @pytest.mark.parametrize("ens_dim", [0, 1, -4])
 @pytest.mark.parametrize(

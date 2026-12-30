@@ -413,6 +413,8 @@ def crps_ens(
     linear in the number of members, with a direct two-member formula.
     Gradients are retained for training. The almost-fair variant follows
     Lang et al. (2024), AIFS: https://arxiv.org/abs/2412.15832.
+    Half-precision arithmetic uses float32 intermediates; the returned
+    score retains the promoted input dtype.
 
     Parameters
     ----------
@@ -499,6 +501,12 @@ def crps_ens(
         return mask_and_reduce_metric(
             torch.cat(entries, dim=target_dim), mask, average_grid, sum_vars
         )
+    output_dtype = torch.promote_types(pred.dtype, target.dtype)
+    compute_dtype = output_dtype
+    if compute_dtype in (torch.float16, torch.bfloat16):
+        compute_dtype = torch.float32
+    pred = pred.to(compute_dtype)
+    target = target.to(compute_dtype)
     mean_member_error = (
         (pred - target.unsqueeze(ens_dim)).abs().mean(dim=ens_dim)
     )
@@ -520,7 +528,7 @@ def crps_ens(
         spread = spread / (num_members * (num_members - 1))
     # Alpha blends the fair and empirical normalizations of the pair term.
     spread = spread * ((num_members - 1 + afc_alpha) / num_members)
-    entry_crps = mean_member_error - spread
+    entry_crps = (mean_member_error - spread).to(output_dtype)
     return mask_and_reduce_metric(
         entry_crps, mask=mask, average_grid=average_grid, sum_vars=sum_vars
     )
