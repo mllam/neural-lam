@@ -333,6 +333,31 @@ def test_dataset_out_of_range_raises_index_error():
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
+def test_batch_fetch_matches_individual_samples(datastore_name):
+    """Batch fetch preserves order, duplicates, bounds and tensor ownership."""
+    dataset = WeatherDataset(
+        datastore=init_datastore_example(datastore_name),
+        split="train",
+        ar_steps=2,
+    )
+    assert dataset.__getitems__([]) == []
+    for indices in ([0, 1], [1, 0, 0], [-1, 0], [0] * 17):
+        expected = [dataset[idx] for idx in indices]
+        actual = dataset.__getitems__(indices)
+        assert len(actual) == len(expected)
+        for left, right in zip(actual, expected, strict=True):
+            for a, b in zip(left, right, strict=True):
+                assert torch.equal(a, b)
+    duplicates = dataset.__getitems__([0, 0])
+    before = duplicates[1][0].clone()
+    duplicates[0][0].add_(1)
+    assert torch.equal(duplicates[1][0], before)
+    for invalid in [len(dataset), -len(dataset) - 1]:
+        with pytest.raises(IndexError):
+            dataset.__getitems__([invalid])
+
+
+@pytest.mark.parametrize("datastore_name", DATASTORES.keys())
 def test_dataset_pickle_roundtrip(datastore_name):
     """With ``num_workers > 0`` `WeatherDataModule` uses the "spawn" start
     method, which pickles the dataset, including its datastore, into every
@@ -346,7 +371,8 @@ def test_dataset_pickle_roundtrip(datastore_name):
         assert torch.equal(original, roundtripped)
 
 
-def test_dataloader_spawn_worker():
+@pytest.mark.parametrize("num_workers", [0, 1, 2])
+def test_dataloader_spawn_worker(num_workers):
     """Load a batch with boundary forcing through a spawned DataLoader
     worker, the path training takes whenever ``num_workers > 0`` (the
     default)."""
@@ -358,11 +384,12 @@ def test_dataloader_spawn_worker():
         ar_steps_train=2,
         ar_steps_eval=2,
         batch_size=2,
-        num_workers=1,
+        num_workers=num_workers,
     )
     data_module.setup("fit")
     loader = data_module.train_dataloader()
-    assert loader.multiprocessing_context.get_start_method() == "spawn"
+    if num_workers:
+        assert loader.multiprocessing_context.get_start_method() == "spawn"
 
     init_states, target_states, _, boundary, _ = next(iter(loader))
     assert init_states.shape[:2] == (2, 2)
