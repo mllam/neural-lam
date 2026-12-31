@@ -324,6 +324,33 @@ class ModelConfig:
     prior_dist: str = "isotropic"
 
 
+DEFAULT_VAL_STEPS_TO_LOG = (1, 2, 3, 5, 10)
+
+
+def resolve_val_steps_to_log(
+    ar_steps_eval: int, val_steps_to_log: list[int] | None
+) -> list[int]:
+    """
+    Resolve validation logging steps against the evaluation horizon.
+
+    Parameters
+    ----------
+    ar_steps_eval : int
+        Number of autoregressive rollout steps during evaluation.
+    val_steps_to_log : list of int or None
+        Explicitly configured logging steps, or None to use the default.
+
+    Returns
+    -------
+    list of int
+        The explicit steps unchanged, or the default steps that do not exceed
+        ``ar_steps_eval``.
+    """
+    if val_steps_to_log is not None:
+        return val_steps_to_log
+    return [step for step in DEFAULT_VAL_STEPS_TO_LOG if step <= ar_steps_eval]
+
+
 @dataclasses.dataclass
 class TrainRunConfig:
     """
@@ -347,8 +374,9 @@ class TrainRunConfig:
         Validation epoch frequency.
     num_sanity_val_steps : int, default 2
         Number of validation batches to run prior to training.
-    val_steps_to_log : list of int, default [1, 2, 3, 5, 10]
-        Rollout steps to log during validation.
+    val_steps_to_log : list of int or None, default None
+        Rollout steps to log during validation. Defaults to the subset of
+        ``[1, 2, 3, 5, 10]`` that fits within ``ar_steps_eval``.
     train_steps_to_log : list of int, default []
         Rollout steps to log during training.
     metrics_watch : list of str, default []
@@ -387,9 +415,7 @@ class TrainRunConfig:
     lr: float = 1e-3
     val_interval: int = 1
     num_sanity_val_steps: int = 2
-    val_steps_to_log: list[int] = dataclasses.field(
-        default_factory=lambda: [1, 2, 3, 5, 10]
-    )
+    val_steps_to_log: list[int] | None = None
     train_steps_to_log: list[int] = dataclasses.field(default_factory=list)
     metrics_watch: list[str] = dataclasses.field(default_factory=list)
     var_leads_metrics_watch: dict[int, list[int]] = dataclasses.field(

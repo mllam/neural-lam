@@ -266,3 +266,43 @@ def test_api_var_leads_metrics_watch_parsing(monkeypatch, tmp_path):
     # Test evaluate with dict input
     api.evaluate(var_leads_metrics_watch={1: [3, 4]})
     assert captured_train_config[-1].var_leads_metrics_watch == {1: [3, 4]}
+
+
+def test_api_evaluate_default_val_steps_fit_horizon(shared_env, tmp_path):
+    """Evaluate with default val_steps_to_log and a short eval horizon."""
+    datastore, config = shared_env
+
+    eval_run = api.evaluate(
+        datastore=datastore,
+        config=config,
+        model="persistence",
+        graph="1level",
+        batch_size=1,
+        num_workers=0,
+        ar_steps_eval=4,
+        create_gif=True,
+        runs_root=str(tmp_path / "runs"),
+        logger_run_name="eval_persistence_short_horizon",
+    )
+
+    assert eval_run.rmse_plot.exists()
+
+
+def test_api_evaluate_rejects_explicit_val_step_past_horizon(
+    shared_env, tmp_path
+):
+    """Explicit validation steps outside the eval horizon still raise."""
+    datastore, config = shared_env
+
+    with pytest.raises(ValueError, match="Can not log val step 5"):
+        api.evaluate(
+            datastore=datastore,
+            config=config,
+            model="persistence",
+            graph="1level",
+            batch_size=1,
+            num_workers=0,
+            ar_steps_eval=4,
+            val_steps_to_log=[1, 5],
+            runs_root=str(tmp_path / "runs"),
+        )

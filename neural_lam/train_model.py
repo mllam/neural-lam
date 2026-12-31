@@ -8,6 +8,7 @@ import random
 import shutil
 import time
 from argparse import (
+    SUPPRESS,
     ArgumentDefaultsHelpFormatter,
     ArgumentParser,
     BooleanOptionalAction,
@@ -38,6 +39,7 @@ from .config import (
     TrainRunConfig,
     UniformFeatureWeighting,
     load_config_and_datastore,
+    resolve_val_steps_to_log,
 )
 from .datastore.base import BaseDatastore
 from .gnn_layers import GNN_TYPES
@@ -680,8 +682,9 @@ def build_parser() -> ArgumentParser:
         "--val_steps_to_log",
         nargs="+",
         type=int,
-        default=[1, 2, 3, 5, 10],
-        help="Steps to log val loss for",
+        default=SUPPRESS,
+        help="Steps to log val loss for (default: 1 2 3 5 10, limited to "
+        "the --ar_steps_eval value)",
     )
     metrics_group.add_argument(
         "--train_steps_to_log",
@@ -794,6 +797,14 @@ def fit(
             f"{train_config.val_interval}. Adjust --val_interval."
         )
 
+    val_steps_to_log = resolve_val_steps_to_log(
+        train_config.ar_steps_eval, train_config.val_steps_to_log
+    )
+    train_config = dataclasses.replace(
+        train_config,
+        val_steps_to_log=val_steps_to_log,
+    )
+
     for phase, max_steps in [
         ("train", train_config.ar_steps_train),
         ("val", train_config.ar_steps_eval),
@@ -801,7 +812,7 @@ def fit(
         steps = (
             train_config.train_steps_to_log
             if phase == "train"
-            else train_config.val_steps_to_log
+            else val_steps_to_log
         )
         for step in steps:
             if not 1 <= step <= max_steps:
@@ -1013,7 +1024,7 @@ def fit(
     # Only init once, on rank 0 only
     if trainer.global_rank == 0:
         utils.init_training_logger_metrics(
-            training_logger, val_steps=train_config.val_steps_to_log
+            training_logger, val_steps=val_steps_to_log
         )  # Do after initializing logger
 
     if train_config.eval:
