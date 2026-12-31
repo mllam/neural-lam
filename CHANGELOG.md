@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
-- Split the README source-install clone and `cd` commands so they also work in Windows PowerShell [\#974](https://github.com/mllam/neural-lam/issues/974) @Anurag-S1ngh
+- Split the README source-install clone and `cd` commands so they also work in Windows PowerShell [\#994](https://github.com/mllam/neural-lam/pull/994) @Anurag-S1ngh
 
 - Speed up the training tests by trimming Lightning Trainer and DataLoader overhead, and test the spawned DataLoader workers separately [\#812](https://github.com/mllam/neural-lam/pull/812) @Karvy-Singh
 
