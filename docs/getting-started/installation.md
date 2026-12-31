@@ -75,3 +75,26 @@ See [Contributing](https://github.com/mllam/neural-lam/blob/main/CONTRIBUTING.md
 ```{seealso}
 See the {doc}`quickstart` guide to run your first training.
 ```
+
+## Troubleshooting
+
+### `CERTIFICATE_VERIFY_FAILED` when loading example data
+
+If loading the DANRA example data fails with `Error loading dataset`, check the
+traceback for `CERTIFICATE_VERIFY_FAILED`. Python could not verify the server's
+certificate. With your virtual environment activated, point Python to the
+`certifi` certificates.
+
+On macOS:
+
+```bash
+export SSL_CERT_FILE=$(python -m certifi)
+```
+
+On Windows (PowerShell):
+
+```powershell
+$env:SSL_CERT_FILE = (python -m certifi)
+```
+
+This setting lasts for the current terminal session.
