@@ -472,6 +472,12 @@ def crps_ens(
     num_members = pred.shape[ens_dim]
     if num_members < 2:
         raise ValueError("CRPS requires at least two ensemble members")
+    output_dtype = torch.promote_types(pred.dtype, target.dtype)
+    compute_dtype = output_dtype
+    if compute_dtype in (torch.float16, torch.bfloat16):
+        compute_dtype = torch.float32
+    pred = pred.to(compute_dtype)
+    target = target.to(compute_dtype)
     if chunk_size is not None:
         if chunk_size < 1:
             raise ValueError("chunk_size must be positive")
@@ -500,13 +506,7 @@ def crps_ens(
         ]
         return mask_and_reduce_metric(
             torch.cat(entries, dim=target_dim), mask, average_grid, sum_vars
-        )
-    output_dtype = torch.promote_types(pred.dtype, target.dtype)
-    compute_dtype = output_dtype
-    if compute_dtype in (torch.float16, torch.bfloat16):
-        compute_dtype = torch.float32
-    pred = pred.to(compute_dtype)
-    target = target.to(compute_dtype)
+        ).to(output_dtype)
     mean_member_error = (
         (pred - target.unsqueeze(ens_dim)).abs().mean(dim=ens_dim)
     )
@@ -528,10 +528,10 @@ def crps_ens(
         spread = spread / (num_members * (num_members - 1))
     # Alpha blends the fair and empirical normalizations of the pair term.
     spread = spread * ((num_members - 1 + afc_alpha) / num_members)
-    entry_crps = (mean_member_error - spread).to(output_dtype)
+    entry_crps = mean_member_error - spread
     return mask_and_reduce_metric(
         entry_crps, mask=mask, average_grid=average_grid, sum_vars=sum_vars
-    )
+    ).to(output_dtype)
 
 
 crps_ens_fair = partial(crps_ens, afc_alpha=1.0)

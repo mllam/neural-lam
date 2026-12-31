@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Prevent half-precision ensemble CRPS spread overflow while retaining output dtype and gradients. [\#978](https://github.com/mllam/neural-lam/pull/978) @ownncarr
+- Prevent half-precision ensemble CRPS spread and grid-reduction overflow while retaining output dtype and gradients. [\#978](https://github.com/mllam/neural-lam/pull/978) @ownncarr
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 

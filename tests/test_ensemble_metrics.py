@@ -45,6 +45,20 @@ def test_crps_low_precision_matches_quantized_pairwise(
     assert torch.isfinite(pred.grad).all()
 
 
+@pytest.mark.parametrize("members", [2, 3])
+@pytest.mark.parametrize("chunk_size", [None, 1])
+def test_crps_reduces_before_half_precision_output_cast(members, chunk_size):
+    """An unrepresentable entry can have a representable grid-mean score."""
+    target = torch.tensor([[[-40000.0], [0.0]]], dtype=torch.float16)
+    pred = (-target.unsqueeze(1).repeat(1, members, 1, 1)).requires_grad_()
+    actual = crps_ens(pred, target, chunk_size=chunk_size, chunk_dim=2)
+    torch.testing.assert_close(
+        actual, torch.tensor([40000.0], dtype=torch.float16)
+    )
+    actual.sum().backward()
+    assert torch.isfinite(pred.grad).all()
+
+
 @pytest.mark.parametrize("members", [2, 3, 5])
 @pytest.mark.parametrize("ens_dim", [0, 1, -4])
 @pytest.mark.parametrize(
