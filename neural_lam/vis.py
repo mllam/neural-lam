@@ -472,7 +472,7 @@ def plot_on_axis(
             )
 
     if ax_title:
-        ax.set_title(ax_title, size=_TITLE_SIZE)
+        ax.set_title(_tex_safe(ax_title), size=_TITLE_SIZE)
 
     return mesh
 
@@ -595,7 +595,7 @@ def plot_error_heatmap(
     )
 
     if title:
-        ax.set_title(title, size=layout["title_size"])
+        ax.set_title(_tex_safe(title), size=layout["title_size"])
 
     return fig
 
@@ -698,7 +698,7 @@ def plot_prediction(
         )
 
     if title:
-        fig.suptitle(title, size=_TITLE_SIZE)
+        fig.suptitle(_tex_safe(title), size=_TITLE_SIZE)
 
     cbar = fig.colorbar(
         axes[0].collections[0],
@@ -789,6 +789,6 @@ def plot_spatial_error(
         cbar.set_label(_tex_safe(colorbar_label), size=_LABEL_SIZE)
 
     if title:
-        fig.suptitle(title, size=_TITLE_SIZE)
+        fig.suptitle(_tex_safe(title), size=_TITLE_SIZE)
 
     return fig

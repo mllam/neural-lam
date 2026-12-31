@@ -991,3 +991,62 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     assert len(model.spatial_loss_maps) == 0
 
     plt.close("all")
+
+
+@pytest.mark.parametrize("usetex", [True, False])
+def test_plot_titles_escape_percent_only_when_usetex_enabled(usetex: bool):
+    """Titles with '%' escape TeX comments only when text.usetex is active."""
+    datastore = init_datastore_example("dummydata")
+    n_grid = datastore.num_grid_points
+    da = xr.DataArray(np.linspace(0.0, 1.0, n_grid))
+    errors = torch.ones((2, datastore.get_num_data_vars("state")))
+
+    expected_pred_title = (
+        r"r2m (\%), t=1 (3h)" if usetex else "r2m (%), t=1 (3h)"
+    )
+    expected_heat_title = r"RMSE (\%)" if usetex else "RMSE (%)"
+    expected_spatial_title = (
+        r"Spatial err (\%)" if usetex else "Spatial err (%)"
+    )
+    expected_axis_title = r"Axis (\%)" if usetex else "Axis (%)"
+
+    with plt.rc_context({"text.usetex": usetex}):
+        fig_pred = vis.plot_prediction.__wrapped__(
+            datastore=datastore,
+            da_prediction=da,
+            da_target=da,
+            title="r2m (%), t=1 (3h)",
+            boundary_alpha=None,
+            crop_to_interior=False,
+        )
+        fig_heat = vis.plot_error_heatmap.__wrapped__(
+            errors=errors,
+            datastore=datastore,
+            title="RMSE (%)",
+        )
+        fig_spatial = vis.plot_spatial_error.__wrapped__(
+            error=torch.zeros(n_grid),
+            datastore=datastore,
+            title="Spatial err (%)",
+            boundary_alpha=None,
+            crop_to_interior=False,
+        )
+        fig_ax, ax = plt.subplots(
+            subplot_kw={"projection": datastore.coords_projection}
+        )
+        vis.plot_on_axis(
+            ax=ax,
+            da=da,
+            datastore=datastore,
+            ax_title="Axis (%)",
+        )
+
+    assert fig_pred._suptitle.get_text() == expected_pred_title
+    assert fig_heat.axes[0].get_title() == expected_heat_title
+    assert fig_spatial._suptitle.get_text() == expected_spatial_title
+    assert ax.get_title() == expected_axis_title
+
+    plt.close(fig_pred)
+    plt.close(fig_heat)
+    plt.close(fig_spatial)
+    plt.close(fig_ax)
