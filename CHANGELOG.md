@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Close spatial loss map figures after logging/saving in `DeterministicForecastingModule.on_test_epoch_end` and heatmap figures created during sanity-check validation in `BaseForecastingModule.aggregate_and_plot_metrics` [\#989](https://github.com/mllam/neural-lam/pull/989) @MohithProjects01
+
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
 - Raise a `ValueError` for `--val_interval` below 1 in `train_model.fit`; `0` previously crashed with a `ZeroDivisionError` inside Lightning after the model was built, and negative values were silently accepted [\#847](https://github.com/mllam/neural-lam/pull/847) @nikhil3495

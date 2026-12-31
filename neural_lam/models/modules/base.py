@@ -988,27 +988,30 @@ class BaseForecastingModule(pl.LightningModule, ABC):
             k: v for k, v in log_dict.items() if not isinstance(v, plt.Figure)
         }
 
-        if self.trainer.is_global_zero and not self.trainer.sanity_checking:
-            # Log scalars via Lightning's built-in mechanism. No sync_dist:
-            # we are inside `if is_global_zero`, so only rank 0 reaches this
-            # call. sync_dist=True would launch a distributed collective
-            # from one rank and hang DDP. The values are already aggregated
-            # via all_gather_cat above, so no further sync is needed.
-            if scalar_dict:
-                self.log_dict(scalar_dict, rank_zero_only=True)
+        if self.trainer.is_global_zero:
+            if not self.trainer.sanity_checking:
+                # Log scalars via Lightning's built-in mechanism. No
+                # sync_dist: we are inside `if is_global_zero`, so only rank 0
+                # reaches this call. sync_dist=True would launch a distributed
+                # collective from one rank and hang DDP. The values are already
+                # aggregated via all_gather_cat above, so no further sync is
+                # needed.
+                if scalar_dict:
+                    self.log_dict(scalar_dict, rank_zero_only=True)
 
-            current_epoch = self.trainer.current_epoch
+                current_epoch = self.trainer.current_epoch
 
-            for key, figure in figure_dict.items():
-                if not isinstance(self.logger, pl.loggers.WandbLogger):
-                    key = f"{key}-{current_epoch}"
+                for key, figure in figure_dict.items():
+                    if not isinstance(self.logger, pl.loggers.WandbLogger):
+                        key = f"{key}-{current_epoch}"
 
-                if hasattr(self.logger, "log_image"):
-                    self.logger.log_image(  # ty: ignore[call-non-callable]
-                        key=key, images=[figure]
-                    )
+                    if hasattr(self.logger, "log_image"):
+                        self.logger.log_image(  # ty: ignore[call-non-callable]
+                            key=key, images=[figure]
+                        )
 
-            plt.close("all")
+            for figure in figure_dict.values():
+                plt.close(figure)
 
     @abstractmethod
     def on_test_epoch_end(self) -> None:

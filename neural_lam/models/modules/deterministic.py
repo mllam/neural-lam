@@ -7,6 +7,7 @@ import warnings
 from typing import Any
 
 # Third-party
+import matplotlib.pyplot as plt
 import pytorch_lightning as pl
 import torch
 
@@ -347,6 +348,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
                     self.logger.log_image(  # ty: ignore[call-non-callable]
                         key=key, images=[fig]
                     )
+                plt.close(fig)
 
             pdf_loss_map_figs = [
                 vis.plot_spatial_error(error=loss_map, datastore=self.datastore)
@@ -358,6 +360,7 @@ class DeterministicForecastingModule(BaseForecastingModule):
             os.makedirs(pdf_loss_maps_dir, exist_ok=True)
             for t_i, fig in zip(self._test_spatial_steps, pdf_loss_map_figs):
                 fig.savefig(os.path.join(pdf_loss_maps_dir, f"loss_t{t_i}.pdf"))
+                plt.close(fig)
 
             torch.save(
                 mean_spatial_loss.cpu(),
