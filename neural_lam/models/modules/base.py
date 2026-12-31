@@ -1009,6 +1009,9 @@ class BaseForecastingModule(pl.LightningModule, ABC):
                     )
 
             plt.close("all")
+        elif self.trainer.is_global_zero:
+            for figure in figure_dict.values():
+                plt.close(figure)
 
     @abstractmethod
     def on_test_epoch_end(self) -> None:

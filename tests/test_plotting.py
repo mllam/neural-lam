@@ -991,3 +991,72 @@ def test_spatial_loss_maps_out_of_range_steps(tmp_path, dummy_graph_dir):
     assert len(model.spatial_loss_maps) == 0
 
     plt.close("all")
+
+
+def _setup_mock_plotting_module(
+    dummy_graph_dir, *, sanity_checking=False, save_dir=None
+):
+    """Build a metrics-watch module wired with a mocked rank-0 trainer."""
+    datastore = DummyDatastore()
+    shutil.copytree(dummy_graph_dir, datastore.root_path / "graph" / "1level")
+    config = nlconfig.NeuralLAMConfig(
+        datastores={
+            "main": nlconfig.DatastoreSelection(
+                kind=datastore.SHORT_NAME,
+                config_path=datastore.root_path,
+            )
+        },
+    )
+    model = _build_metrics_watch_module(datastore, config)
+
+    mock_trainer = MagicMock()
+    mock_trainer.is_global_zero = True
+    mock_trainer.sanity_checking = sanity_checking
+    mock_trainer.current_epoch = 0
+    mock_logger = MagicMock()
+    if save_dir is not None:
+        mock_logger.save_dir = str(save_dir)
+    mock_trainer.logger = mock_logger
+    model._trainer = mock_trainer
+    model.all_gather_cat = lambda x: x
+    return model, datastore, mock_logger
+
+
+def test_on_test_epoch_end_closes_spatial_loss_figures(
+    tmp_path, dummy_graph_dir
+):
+    """Ensure on_test_epoch_end closes spatial loss map figures."""
+    model, datastore, _ = _setup_mock_plotting_module(
+        dummy_graph_dir, save_dir=tmp_path
+    )
+
+    num_state_vars = datastore.get_num_data_vars(category="state")
+    model.test_metrics["mse"].append(torch.rand(1, 2, num_state_vars))
+    model.test_metrics["mae"].append(torch.rand(1, 2, num_state_vars))
+    model.spatial_loss_maps.append(torch.rand(1, 2, datastore.num_grid_points))
+    model._test_spatial_steps = [1, 2]
+
+    plt.close("all")
+    model.on_test_epoch_end()
+
+    assert plt.get_fignums() == []
+    assert (tmp_path / "spatial_loss_maps" / "loss_t1.pdf").exists()
+    assert (tmp_path / "spatial_loss_maps" / "loss_t2.pdf").exists()
+
+
+def test_aggregate_and_plot_metrics_sanity_check_closes_figures(
+    dummy_graph_dir,
+):
+    """Ensure sanity-checking validation closes heatmap figures it creates."""
+    model, datastore, mock_logger = _setup_mock_plotting_module(
+        dummy_graph_dir, sanity_checking=True
+    )
+
+    num_state_vars = datastore.get_num_data_vars(category="state")
+    metrics_dict = {"mse": [torch.rand(1, 2, num_state_vars)]}
+
+    plt.close("all")
+    model.aggregate_and_plot_metrics(metrics_dict, prefix="val")
+
+    assert plt.get_fignums() == []
+    mock_logger.log_image.assert_not_called()
