@@ -171,3 +171,24 @@ def test_load_config_and_datastore_forwards_n_boundary_points(tmp_path):
     grid_shape = datastore.rectilinear_grid_shape
     expected_interior = (grid_shape.x - 10) * (grid_shape.y - 10)
     assert int((datastore.boundary_mask.values == 0).sum()) == expected_interior
+
+
+@pytest.mark.parametrize(
+    "ar_steps_eval, expected",
+    [
+        (1, [1]),
+        (4, [1, 2, 3]),
+        (5, [1, 2, 3, 5]),
+        (10, [1, 2, 3, 5, 10]),
+        (15, [1, 2, 3, 5, 10]),
+    ],
+)
+def test_resolve_val_steps_to_log_defaults(ar_steps_eval, expected):
+    """The default validation steps fit within the evaluation horizon."""
+    assert nlconfig.resolve_val_steps_to_log(ar_steps_eval, None) == expected
+
+
+def test_resolve_val_steps_to_log_keeps_explicit_steps():
+    """Explicitly configured validation steps are returned unchanged."""
+    steps = [2, 6]
+    assert nlconfig.resolve_val_steps_to_log(4, steps) == steps

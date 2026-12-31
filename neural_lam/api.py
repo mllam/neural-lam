@@ -153,7 +153,8 @@ def train(
     wandb_id : str or None, optional
         WandB run ID to resume.
     val_steps_to_log : list of int or None, optional
-        Forecast lead steps to log validation loss for.
+        Forecast lead steps to log validation loss for. Defaults to the subset
+        of ``[1, 2, 3, 5, 10]`` within ``ar_steps_eval``.
     train_steps_to_log : list of int or None, optional
         Forecast lead steps to log training loss for.
     metrics_watch : list of str or None, optional
@@ -183,8 +184,6 @@ def train(
     Run
         Handle containing run output paths and checkpoint locations.
     """
-    if val_steps_to_log is None:
-        val_steps_to_log = [1, 2, 3, 5, 10]
     if train_steps_to_log is None:
         train_steps_to_log = []
     if metrics_watch is None:
@@ -321,8 +320,6 @@ def evaluate(
     Run
         Handle containing run output paths and evaluation artifacts.
     """
-    if val_steps_to_log is None:
-        val_steps_to_log = [1, 2, 3, 5, 10]
     if metrics_watch is None:
         metrics_watch = []
 
