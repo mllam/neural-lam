@@ -38,6 +38,7 @@ import collections
 import dataclasses
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 # Third-party
 import cartopy.crs as ccrs
@@ -608,3 +609,59 @@ def test_symlinked_config_resolves_to_the_real_directory():
 
     assert datastore.root_path == linked.resolve().parent
     assert datastore.root_path.name == "danra_100m_winds"
+
+
+@pytest.mark.requires_real_data
+def test_mdp_datastore_reuse_existing_false_overwrites_zarr(tmp_path):
+    """Regenerating with reuse_existing=False overwrites an existing zarr."""
+    cfg_path = tmp_path / "data.yaml"
+    cfg_path.write_text("dummy: true\n", encoding="utf-8")
+    zarr_path = tmp_path / "data.zarr"
+    xr.Dataset({"stale": ("x", [1, 2])}).to_zarr(zarr_path)
+
+    times = np.array(["2022-01-01T00", "2022-01-01T03"], dtype="datetime64[ns]")
+    splits = xr.DataArray(
+        [["2022-01-01T00", "2022-01-01T03"]] * 3,
+        dims=["split_name", "split_part"],
+        coords={
+            "split_name": ["train", "val", "test"],
+            "split_part": ["start", "end"],
+        },
+    )
+    ds_new = xr.Dataset(
+        {
+            "state": (
+                ("time", "grid_index", "state_feature"),
+                np.zeros((2, 4, 1)),
+            )
+        },
+        coords={
+            "time": times,
+            "x": ("grid_index", [0, 1, 0, 1]),
+            "y": ("grid_index", [0, 0, 1, 1]),
+            "state_feature": ["t2m"],
+            "splits": splits,
+        },
+    )
+    mock_cfg = MagicMock()
+    mock_cfg.output.domain_cropping = None
+    mock_input = MagicMock()
+    mock_input.dim_mapping = {"grid_index": MagicMock(dims=("x", "y"))}
+    mock_cfg.inputs = {"state": mock_input}
+
+    with (
+        patch(
+            "neural_lam.datastore.mdp.mdp.Config.from_yaml_file",
+            return_value=mock_cfg,
+        ),
+        patch(
+            "neural_lam.datastore.mdp.mdp.create_dataset",
+            return_value=ds_new,
+        ),
+    ):
+        datastore = MDPDatastore(config_path=cfg_path, reuse_existing=False)
+
+    reopened = xr.open_zarr(zarr_path)
+    assert "stale" not in reopened.data_vars
+    assert list(reopened.data_vars) == ["state"]
+    assert datastore.get_vars_names("state") == ["t2m"]
