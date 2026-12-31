@@ -654,6 +654,8 @@ def test_forward_reuses_optional_graph_embedding(graph_name, monkeypatch):
         ("mesh_up_gnn_type", "PropagationNet"),
         ("mesh_down_gnn_type", "PropagationNet"),
         ("loss", "nll"),
+        ("val_steps_to_log", [1, 3]),
+        ("train_steps_to_log", [1]),
         (None, None),
     ],
 )
@@ -922,7 +924,8 @@ def test_loading_graph_efm_uses_current_run_settings(
     )
     assert evaluated.hparams.args.latent_dim == 8
     assert result.checkpoint_path is not None
-    warning.assert_not_called()
+    warning.assert_called_once()
+    assert warning.call_args.args[1] == "val_steps_to_log"
     expect_unused_prior = mode is None and kl_beta == 0 and crps_weight == 0
     strategy.assert_called_once_with(
         1, 1, find_unused_parameters=expect_unused_prior
