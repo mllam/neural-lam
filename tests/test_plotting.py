@@ -1025,7 +1025,7 @@ def _setup_mock_plotting_module(
 def test_on_test_epoch_end_closes_spatial_loss_figures(
     tmp_path, dummy_graph_dir
 ):
-    """Ensure on_test_epoch_end closes spatial loss map figures."""
+    """Ensure on_test_epoch_end closes spatial loss figures but keeps caller."""
     model, datastore, _ = _setup_mock_plotting_module(
         dummy_graph_dir, save_dir=tmp_path
     )
@@ -1037,26 +1037,34 @@ def test_on_test_epoch_end_closes_spatial_loss_figures(
     model._test_spatial_steps = [1, 2]
 
     plt.close("all")
+    caller_fig = plt.figure()
     model.on_test_epoch_end()
 
-    assert plt.get_fignums() == []
+    assert plt.get_fignums() == [caller_fig.number]
+    plt.close(caller_fig)
     assert (tmp_path / "spatial_loss_maps" / "loss_t1.pdf").exists()
     assert (tmp_path / "spatial_loss_maps" / "loss_t2.pdf").exists()
 
 
-def test_aggregate_and_plot_metrics_sanity_check_closes_figures(
-    dummy_graph_dir,
+@pytest.mark.parametrize("sanity_checking", [False, True])
+def test_aggregate_and_plot_metrics_closes_own_figures(
+    dummy_graph_dir, sanity_checking
 ):
-    """Ensure sanity-checking validation closes heatmap figures it creates."""
+    """Close only metric figures created here across normal and sanity runs."""
     model, datastore, mock_logger = _setup_mock_plotting_module(
-        dummy_graph_dir, sanity_checking=True
+        dummy_graph_dir, sanity_checking=sanity_checking
     )
 
     num_state_vars = datastore.get_num_data_vars(category="state")
     metrics_dict = {"mse": [torch.rand(1, 2, num_state_vars)]}
 
     plt.close("all")
+    caller_fig = plt.figure()
     model.aggregate_and_plot_metrics(metrics_dict, prefix="val")
 
-    assert plt.get_fignums() == []
-    mock_logger.log_image.assert_not_called()
+    assert plt.get_fignums() == [caller_fig.number]
+    plt.close(caller_fig)
+    if sanity_checking:
+        mock_logger.log_image.assert_not_called()
+    else:
+        mock_logger.log_image.assert_called_once()
