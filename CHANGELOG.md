@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Warn when non-default `--val_steps_to_log` or `--train_steps_to_log` options are passed to Graph-EFM, which does not log per-step losses [\#985](https://github.com/mllam/neural-lam/issues/985) @Anurag-S1ngh
+- Warn when non-default `--val_steps_to_log` or `--train_steps_to_log` options are passed to Graph-EFM, which does not log per-step losses [\#986](https://github.com/mllam/neural-lam/pull/986) @Anurag-S1ngh
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
