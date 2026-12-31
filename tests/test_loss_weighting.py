@@ -7,7 +7,11 @@ import torch
 
 # First-party
 from neural_lam import config as nlconfig
-from neural_lam.loss_weighting import get_per_var_std
+from neural_lam.loss_weighting import (
+    get_manual_state_feature_weights,
+    get_per_var_std,
+    get_uniform_state_feature_weights,
+)
 from tests.conftest import init_datastore_example
 from tests.dummy_datastore import DummyDatastore
 
@@ -84,3 +88,45 @@ def test_per_var_std_uses_the_difference_std():
         per_var_std,
         torch.tensor(da_state_stats.state_std.values, dtype=torch.float32),
     )
+
+
+@pytest.mark.parametrize(
+    "bad_weight",
+    [0.0, -1.0, math.nan, math.inf, -math.inf],
+)
+def test_manual_state_feature_weights_reject_invalid_values(bad_weight):
+    """Manual weights must be finite and strictly positive."""
+    datastore = DummyDatastore()
+    names = datastore.get_vars_names("state")
+    weights = {name: 1.0 for name in names}
+    weights[names[0]] = bad_weight
+    weighting = nlconfig.ManualStateFeatureWeighting(weights=weights)
+
+    with pytest.raises(ValueError, match="finite positive number"):
+        get_manual_state_feature_weights(weighting, datastore)
+
+
+def test_manual_state_feature_weights_reject_mutated_weights():
+    """Mutating the weights after construction is validated at use time."""
+    datastore = DummyDatastore()
+    names = datastore.get_vars_names("state")
+    weights = {name: 1.0 for name in names}
+    weighting = nlconfig.ManualStateFeatureWeighting(weights=weights)
+    weights[names[0]] = 0.0
+
+    with pytest.raises(ValueError, match="finite positive number"):
+        get_manual_state_feature_weights(weighting, datastore)
+
+
+class _NoStateDatastore(DummyDatastore):
+    def get_vars_names(self, category):
+        """Return no state feature names."""
+        if category == "state":
+            return []
+        return super().get_vars_names(category)
+
+
+def test_uniform_state_feature_weights_reject_empty_state():
+    """An empty state feature list raises ValueError, not ZeroDivisionError."""
+    with pytest.raises(ValueError, match="no state features"):
+        get_uniform_state_feature_weights(_NoStateDatastore())

@@ -1,5 +1,8 @@
 """Utility functions for configuring state-feature loss weighting."""
 
+# Standard library
+import math
+
 # Third-party
 import torch
 
@@ -35,7 +38,8 @@ def get_manual_state_feature_weights(
     ------
     ValueError
         If the set of feature names in ``weighting_config.weights`` does
-        not match the state feature names in the datastore.
+        not match the state feature names in the datastore, or if any weight
+        is not a finite positive number.
     """
     state_feature_names = datastore.get_vars_names(category="state")
     feature_weight_names = weighting_config.weights.keys()
@@ -53,6 +57,18 @@ def get_manual_state_feature_weights(
             " are missing and weights are defined for the features "
             f"{additional_features} which are not in the datastore."
         )
+
+    for feature in state_feature_names:
+        weight = weighting_config.weights[feature]
+        try:
+            valid = math.isfinite(weight) and weight > 0
+        except TypeError:
+            valid = False
+        if not valid:
+            raise ValueError(
+                f"State feature weight for '{feature}' must be a finite "
+                f"positive number, got {weight!r}."
+            )
 
     state_feature_weights = [
         weighting_config.weights[feature] for feature in state_feature_names
@@ -76,9 +92,19 @@ def get_uniform_state_feature_weights(datastore: BaseDatastore) -> list[float]:
     -------
     list[float]
         List of floats containing the state feature weights.
+
+    Raises
+    ------
+    ValueError
+        If the datastore has no state features.
     """
     state_feature_names = datastore.get_vars_names(category="state")
     n_features = len(state_feature_names)
+    if n_features == 0:
+        raise ValueError(
+            "Cannot compute uniform state feature weights: datastore has no "
+            "state features."
+        )
     return [1.0 / n_features] * n_features
 
 
