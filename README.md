@@ -39,7 +39,8 @@ Global forecasting is available on a [separate branch](https://github.com/mllam/
 python -m pip install neural_lam
 
 # From source (recommended, using uv)
-git clone https://github.com/mllam/neural-lam.git && cd neural-lam
+git clone https://github.com/mllam/neural-lam.git
+cd neural-lam
 uv sync --extra cpu --group dev   # CPU
 uv sync --extra gpu --group dev   # GPU / CUDA 13.0
 ```
