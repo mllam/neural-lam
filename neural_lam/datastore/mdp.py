@@ -87,7 +87,7 @@ class MDPDatastore(BaseDatastore):
 
         if _ds is None:
             _ds = mdp.create_dataset(config=self._config_for_creation())
-            _ds.to_zarr(fp_ds)
+            _ds.to_zarr(fp_ds, mode="w")
 
         if "state" not in _ds and "forcing" not in _ds:
             raise ValueError(
