@@ -11,7 +11,7 @@ from neural_lam.custom_loggers import CustomMLFlowLogger
 
 @pytest.fixture
 def logger_instance(tmp_path):
-    """Return a CustomMLFlowLogger with __init__ bypassed and a temp save_dir."""
+    """Return CustomMLFlowLogger with __init__ bypassed and temp save_dir."""
     instance = CustomMLFlowLogger.__new__(CustomMLFlowLogger)
     instance._save_dir = str(tmp_path)
     return instance
@@ -67,9 +67,7 @@ def test_multiple_images_use_indexed_keys(
 
 @patch("mlflow.log_image")
 @patch("PIL.Image.open")
-def test_step_is_appended_to_key(
-    mock_open, mock_mlflow, logger_instance
-):
+def test_step_is_appended_to_key(mock_open, mock_mlflow, logger_instance):
     """When step is provided it is appended to the key before indexing."""
     figs = _make_figs(2)
     mock_open.side_effect = [_ctx_mock(MagicMock()) for _ in range(2)]
@@ -129,7 +127,7 @@ def test_no_credentials_error_propagates(
 def test_no_credentials_error_propagates_on_second_figure(
     mock_open, mock_mlflow, logger_instance
 ):
-    """A NoCredentialsError on any iteration propagates and leaves no temp files."""
+    """NoCredentialsError propagates and leaves no temp files."""
     # Third-party
     from botocore.exceptions import NoCredentialsError
 

@@ -128,5 +128,8 @@ class CustomMLFlowLogger(pl.loggers.MLFlowLogger):
                 logger.error("Error logging image\nSet AWS credentials")
                 raise
             finally:
-                if temporary_image is not None and Path(temporary_image).exists():
+                if (
+                    temporary_image is not None
+                    and Path(temporary_image).exists()
+                ):
                     Path(temporary_image).unlink()
