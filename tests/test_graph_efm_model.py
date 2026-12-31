@@ -654,6 +654,8 @@ def test_forward_reuses_optional_graph_embedding(graph_name, monkeypatch):
         ("mesh_up_gnn_type", "PropagationNet"),
         ("mesh_down_gnn_type", "PropagationNet"),
         ("loss", "nll"),
+        ("val_steps_to_log", [1, 3]),
+        ("train_steps_to_log", [1]),
         (None, None),
     ],
 )

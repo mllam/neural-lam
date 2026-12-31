@@ -320,3 +320,40 @@ def test_build_predictor_adds_hierarchical_kwargs_for_hi_subclass(config):
 
     assert captured_kwargs["mesh_up_gnn_type"] == "PropagationNet"
     assert captured_kwargs["mesh_down_gnn_type"] == "PropagationNet"
+
+
+@pytest.mark.parametrize(
+    "flag,value",
+    [
+        ("val_steps_to_log", [1, 3]),
+        ("train_steps_to_log", [1]),
+        (None, None),
+    ],
+)
+def test_graph_efm_step_log_options_warn(flag, value, monkeypatch, config):
+    """Warn when non-default per-step log options are set for Graph-EFM."""
+    # First-party
+    from neural_lam import train_model
+
+    class DummyGraphEFM(train_model.GraphEFM):
+        def __init__(self, **kwargs):
+            pass
+
+    args = train_model.build_parser().parse_args(
+        ["--config_path", "unused.yaml"]
+    )
+    if flag is not None:
+        setattr(args, flag, value)
+    warning = MagicMock()
+    monkeypatch.setattr(train_model.logger, "warning", warning)
+
+    train_model.build_graph_efm_predictor(
+        DummyGraphEFM, args, config, MagicMock()
+    )
+
+    if flag is None:
+        warning.assert_not_called()
+    else:
+        warning.assert_called_once()
+        assert warning.call_args.args[1] == flag
+        assert "has no effect" in warning.call_args.args[0]

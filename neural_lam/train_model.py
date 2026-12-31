@@ -152,6 +152,15 @@ def build_graph_efm_predictor(
                 "Graph-EFM CLI options instead.",
                 name,
             )
+    run_defaults = TrainRunConfig()
+    for name in ("val_steps_to_log", "train_steps_to_log"):
+        default = getattr(run_defaults, name)
+        if getattr(args, name, default) != default:
+            logger.warning(
+                "--{} has no effect for Graph-EFM; per-step losses are not "
+                "logged.",
+                name,
+            )
     layers = {
         f"{part}_{prefix}_layers": getattr(
             args, f"{part}_layers", getattr(defaults, f"{part}_layers")
