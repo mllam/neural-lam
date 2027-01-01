@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Reject `ar_steps < 1` in `WeatherDataset.__init__` with a clear `ValueError` instead of failing later while building a sample [\#772](https://github.com/mllam/neural-lam/issues/772) @Anurag-S1ngh
+- Reject `ar_steps < 1` in `WeatherDataset.__init__` with a clear `ValueError` instead of failing later while building a sample [\#997](https://github.com/mllam/neural-lam/pull/997) @Anurag-S1ngh
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
