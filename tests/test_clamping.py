@@ -10,12 +10,70 @@ from neural_lam import config as nlconfig
 from neural_lam.create_graph_with_wmg import create_graph_from_datastore
 from neural_lam.datastore.mdp import MDPDatastore
 from neural_lam.models import GraphLAM
+from neural_lam.models.step_predictors.base import StepPredictor
 from tests.conftest import init_datastore_example
+from tests.dummy_datastore import DummyDatastore
+
+
+class _MockPredictor(StepPredictor):
+    def forward(self, prev_state, prev_prev_state, forcing):
+        return prev_state, None
+
+
+def test_prepare_clamping_params_rejects_unknown_features():
+    datastore = DummyDatastore()
+    predictor = _MockPredictor(
+        datastore, output_clamping_lower={"missing_feature": 0.0}
+    )
+    with pytest.raises(ValueError, match="unknown features"):
+        predictor.prepare_clamping_params(datastore)
+
+
+@pytest.mark.parametrize("limit", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("bound", ["lower", "upper"])
+def test_prepare_clamping_params_rejects_non_finite_limits(limit, bound):
+    datastore = DummyDatastore()
+    feature = datastore.get_vars_names(category="state")[0]
+    limits = {bound: {feature: limit}}
+    predictor = _MockPredictor(
+        datastore,
+        output_clamping_lower=limits.get("lower"),
+        output_clamping_upper=limits.get("upper"),
+    )
+    with pytest.raises(ValueError, match="must be a finite number"):
+        predictor.prepare_clamping_params(datastore)
+
+
+@pytest.mark.parametrize("limit", ["0", None, True])
+@pytest.mark.parametrize("bound", ["lower", "upper"])
+def test_prepare_clamping_params_rejects_non_numeric_limits(limit, bound):
+    datastore = DummyDatastore()
+    feature = datastore.get_vars_names(category="state")[0]
+    limits = {bound: {feature: limit}}
+    predictor = _MockPredictor(
+        datastore,
+        output_clamping_lower=limits.get("lower"),
+        output_clamping_upper=limits.get("upper"),
+    )
+    with pytest.raises(ValueError, match="must be a finite number"):
+        predictor.prepare_clamping_params(datastore)
+
+
+@pytest.mark.parametrize(("lower", "upper"), [(1.0, 1.0), (2.0, 1.0)])
+def test_prepare_clamping_params_rejects_inverted_bounds(lower, upper):
+    datastore = DummyDatastore()
+    feature = datastore.get_vars_names(category="state")[0]
+    predictor = _MockPredictor(
+        datastore,
+        output_clamping_lower={feature: lower},
+        output_clamping_upper={feature: upper},
+    )
+    with pytest.raises(ValueError, match="must be smaller than"):
+        predictor.prepare_clamping_params(datastore)
+
 
 # Clamping is checked on a model built on the mdp example datastore
-pytestmark = pytest.mark.requires_real_data
-
-
+@pytest.mark.requires_real_data
 def test_clamping():
     datastore = init_datastore_example(MDPDatastore.SHORT_NAME)
 
