@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Use exact integer microseconds in `get_integer_time` so sub-second timedeltas divide evenly without floating-point modulo errors [\#830](https://github.com/mllam/neural-lam/issues/830) @Anurag-S1ngh
+- Use exact integer microseconds in `get_integer_time` so sub-second timedeltas divide evenly without floating-point modulo errors [\#996](https://github.com/mllam/neural-lam/pull/996) @Anurag-S1ngh
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
