@@ -175,14 +175,17 @@ class WeatherDataset(torch.utils.data.Dataset):
         Raises
         ------
         ValueError
-            If the datastore does not provide state data, if the configured
-            ``ar_steps`` and forcing windows leave zero samples in ``split``,
-            or if the state/forcing dimension order does not match the
-            datastore's expected dimension order.
+            If ``ar_steps`` is less than 1, if the datastore does not provide
+            state data, if the configured ``ar_steps`` and forcing windows
+            leave zero samples in ``split``, or if the state/forcing dimension
+            order does not match the datastore's expected dimension order.
         NotImplementedError
             If ``datastore_boundary`` has ensemble forcing.
         """
         super().__init__()
+
+        if ar_steps < 1:
+            raise ValueError("ar_steps must be at least 1")
 
         self.split = split
         self.ar_steps = ar_steps
