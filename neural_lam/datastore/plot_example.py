@@ -58,11 +58,10 @@ def plot_example_from_datastore(
             "Plotting requires a datastore on a rectilinear grid."
         )
 
-    da = datastore.get_dataarray(category=category, split=split)
+    da = datastore.get_dataarray(
+        category=category, split=split, standardize=standardize
+    )
     assert da is not None
-    if standardize:
-        da_stats = datastore.get_standardization_dataarray(category=category)
-        da = (da - da_stats[f"{category}_mean"]) / da_stats[f"{category}_std"]
     da = datastore.unstack_grid_coords(da)
 
     if len(selection) > 0:

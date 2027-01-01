@@ -41,6 +41,7 @@ from pathlib import Path
 
 # Third-party
 import cartopy.crs as ccrs
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import torch
@@ -58,6 +59,7 @@ from tests.conftest import (
     init_datastore_boundary_example,
     init_datastore_example,
 )
+from tests.dummy_datastore import DummyDatastore
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
@@ -521,6 +523,51 @@ def test_plot_example_from_datastore(datastore_name):
 
     assert fig is not None
     assert fig.get_axes()
+
+
+def test_plot_example_from_datastore_handles_constant_and_tiny_std_features():
+    """Constant and below-epsilon features stay finite after standardization."""
+    eps = np.finfo(np.float64).eps
+
+    class StaticScaling(DummyDatastore):
+        N_FEATURES = dict(state=5, forcing=2, static=3)
+
+        def get_dataarray(self, category, split, standardize=False):
+            da = super().get_dataarray(category, split, standardize=False)
+            if category == "static":
+                da = da.copy()
+                da.values[..., 0] = 7.0
+                da.values[..., 1] = eps
+                da.values[..., 2] = 5.0
+            if standardize:
+                return self._standardize_datarray(da, category)
+            return da
+
+        def get_standardization_dataarray(self, category):
+            ds = super().get_standardization_dataarray(category)
+            if category == "static":
+                ds = ds.copy()
+                ds["static_mean"] = ("static_feature", [7.0, 0.0, 1.0])
+                ds["static_std"] = ("static_feature", [0.0, eps / 2, 0.5])
+            return ds
+
+    ds = StaticScaling(n_grid_points=16)
+    fig = plot_example_from_datastore(
+        category="static",
+        datastore=ds,
+        col_dim="{category}_feature",
+        split="train",
+        standardize=True,
+    )
+    arrays = [
+        np.asarray(collection.get_array())
+        for ax in fig.axes
+        for collection in ax.collections
+        if collection.get_array() is not None
+    ]
+    assert arrays
+    assert all(np.isfinite(array).all() for array in arrays)
+    plt.close(fig)
 
 
 @pytest.mark.parametrize("datastore_name", DATASTORES.keys())
