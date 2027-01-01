@@ -19,7 +19,7 @@ jobs:
     steps:
       # pull_request_target checks out the default branch, never the PR head
       - name: Checkout default branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v5
