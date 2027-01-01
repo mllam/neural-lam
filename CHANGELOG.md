@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Validate that output clamping limits are finite numbers before building clamping buffers, and document the raised `ValueError` in `prepare_clamping_params` [\#848](https://github.com/mllam/neural-lam/issues/848) @Anurag-S1ngh
+- Validate that output clamping limits are finite numbers before building clamping buffers, and document the raised `ValueError` in `prepare_clamping_params` [\#998](https://github.com/mllam/neural-lam/pull/998) @Anurag-S1ngh
 
 - Fix `InteractionNet` and `PropagationNet` dimension mismatches when `hidden_dim` differs from `input_dim` [\#836](https://github.com/mllam/neural-lam/pull/836) @Karvy-Singh
 
