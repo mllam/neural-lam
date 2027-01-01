@@ -388,10 +388,10 @@ def crps_gauss(
         target - pred
     ) / pred_std  # (..., num_grid_nodes, num_variables)
 
+    # Shape: (..., num_grid_nodes, num_variables)
     entry_crps = -pred_std * (
-        torch.pi ** (-0.5)
-        - 2 * torch.exp(std_normal.log_prob(target_standard))
-    ) + (target - pred) * (2 * std_normal.cdf(target_standard) - 1)  # (..., num_grid_nodes, num_variables)
+        torch.pi ** (-0.5) - 2 * torch.exp(std_normal.log_prob(target_standard))
+    ) + (target - pred) * (2 * std_normal.cdf(target_standard) - 1)
 
     result = mask_and_reduce_metric(
         entry_crps, mask=mask, average_grid=average_grid, sum_vars=sum_vars
