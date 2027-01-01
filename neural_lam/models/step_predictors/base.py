@@ -1,6 +1,7 @@
 """Base class for step predictors."""
 
 # Standard library
+import math
 from abc import ABC, abstractmethod
 
 # Third-party
@@ -204,6 +205,13 @@ class StepPredictor(nn.Module, ABC):
         ----------
         datastore : BaseDatastore
             The datastore providing variable names.
+
+        Raises
+        ------
+        ValueError
+            If clamping limits reference unknown state features, are not
+            finite numbers, or have a lower limit greater than or equal to
+            the upper limit.
         """
 
         # Read clamping limits stored on self
@@ -223,6 +231,23 @@ class StepPredictor(nn.Module, ABC):
                 "State feature limits were provided for unknown features: "
                 f"{unknown_features_lower.union(unknown_features_upper)}"
             )
+
+        # Reject non-finite and non-numeric limits before they reach tensors
+        for limit_name, limits in (
+            ("lower", lower_lims),
+            ("upper", upper_lims),
+        ):
+            for feature, value in limits.items():
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                ):
+                    raise ValueError(
+                        f"{limit_name.capitalize()} clamping limit for "
+                        f'feature "{feature}" must be a finite number, got '
+                        f"{value!r}."
+                    )
 
         # Constant parameters for clamping
         sigmoid_sharpness = 1
