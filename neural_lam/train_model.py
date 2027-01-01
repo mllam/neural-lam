@@ -788,6 +788,11 @@ def fit(
     Run
         Object containing paths to run outputs and saved checkpoints.
     """
+    if train_config.batch_size < 1:
+        raise ValueError(
+            "batch_size must be at least 1, got "
+            f"{train_config.batch_size}. Adjust --batch_size."
+        )
     if train_config.val_interval < 1:
         raise ValueError(
             "val_interval must be at least 1, got "
