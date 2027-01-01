@@ -3,6 +3,7 @@
 # Standard library
 import inspect
 from collections.abc import Callable
+from functools import partial
 
 # Third-party
 import torch
@@ -393,6 +394,150 @@ def crps_gauss(
     )
 
 
+def crps_ens(
+    pred: torch.Tensor,
+    target: torch.Tensor,
+    pred_std: torch.Tensor | None = None,
+    mask: torch.Tensor | None = None,
+    average_grid: bool = True,
+    sum_vars: bool = True,
+    ens_dim: int = 1,
+    *,
+    afc_alpha: float = 1.0,
+    chunk_size: int | None = None,
+    chunk_dim: int = 0,
+) -> torch.Tensor:
+    """Compute ensemble CRPS with empirical, fair or almost-fair estimation.
+
+    Uses sorted ranks to compute the pairwise spread term with memory
+    linear in the number of members, with a direct two-member formula.
+    Gradients are retained for training. The almost-fair variant follows
+    Lang et al. (2024), AIFS: https://arxiv.org/abs/2412.15832.
+
+    Parameters
+    ----------
+    pred : torch.Tensor
+        Target shape with an additional ensemble dimension of size ``S``
+        at ``ens_dim``, normally ``(B, S, pred_steps, num_grid_nodes,
+        num_state_vars)``. At least two ensemble members are required.
+    target : torch.Tensor
+        Shape ``(..., num_grid_nodes, num_state_vars)``. Ground truth.
+    pred_std : torch.Tensor or None, optional
+        Unused; accepted for compatibility with the shared metric interface.
+    mask : torch.Tensor or None, optional
+        Shape ``(num_grid_nodes,)``. Boolean mask selecting grid nodes.
+    average_grid : bool, optional
+        Average over selected grid nodes. Default True.
+    sum_vars : bool, optional
+        Sum over state variables. Default True.
+    ens_dim : int, optional
+        Ensemble dimension in ``pred``. Default 1.
+    afc_alpha : float, optional
+        Interpolates from empirical (unfair) CRPS at 0 to fair CRPS
+        at 1 (default). Intermediate values give almost-fair CRPS.
+    chunk_size : int or None, optional
+        Maximum entries along chunk_dim per scoring call. None disables
+        chunking. Smaller chunks reduce peak temporary memory; gradients
+        remain available to callers using CRPS for training.
+    chunk_dim : int, optional
+        Dimension in pred to chunk, excluding ens_dim. Defaults to
+        batch dimension 0; use 2 for forecast steps in (B, S, T, N, F).
+        Negative dimension indices are supported.
+
+    Returns
+    -------
+    torch.Tensor
+        CRPS with the ensemble dimension removed, reduced according to
+        ``mask``, ``average_grid`` and ``sum_vars`` as for ``nll``.
+
+    Raises
+    ------
+    ValueError
+        If alpha, ensemble layout or chunk settings are invalid.
+    """
+    if not 0 <= afc_alpha <= 1:
+        raise ValueError("afc_alpha must be finite and between 0 and 1")
+    if pred.ndim != target.ndim + 1:
+        raise ValueError("CRPS predictions require an extra ensemble dimension")
+    if not -pred.ndim <= ens_dim < pred.ndim:
+        raise ValueError("ens_dim is outside the prediction dimensions")
+    # Normalize negative axes so shape slicing and axis comparisons agree.
+    ens_dim %= pred.ndim
+    if pred.shape[:ens_dim] + pred.shape[ens_dim + 1 :] != target.shape:
+        raise ValueError(
+            "CRPS target shape must match predictions without ens_dim"
+        )
+    num_members = pred.shape[ens_dim]
+    if num_members < 2:
+        raise ValueError("CRPS requires at least two ensemble members")
+    if chunk_size is not None:
+        if chunk_size < 1:
+            raise ValueError("chunk_size must be positive")
+        if not -pred.ndim <= chunk_dim < pred.ndim:
+            raise ValueError("chunk_dim is outside the prediction dimensions")
+        chunk_dim %= pred.ndim
+        if chunk_dim == ens_dim:
+            raise ValueError("chunk_dim must differ from ens_dim")
+        # The target omits the ensemble axis, shifting any later axes left.
+        target_dim = chunk_dim - int(chunk_dim > ens_dim)
+        # Reassemble the per-entry scores before masking or reducing axes.
+        entries = [
+            crps_ens(
+                member_chunk,
+                target_chunk,
+                average_grid=False,
+                sum_vars=False,
+                ens_dim=ens_dim,
+                afc_alpha=afc_alpha,
+            )
+            for member_chunk, target_chunk in zip(
+                pred.split(chunk_size, dim=chunk_dim),
+                target.split(chunk_size, dim=target_dim),
+                strict=True,
+            )
+        ]
+        return mask_and_reduce_metric(
+            torch.cat(entries, dim=target_dim), mask, average_grid, sum_vars
+        )
+    mean_member_error = (
+        (pred - target.unsqueeze(ens_dim)).abs().mean(dim=ens_dim)
+    )
+    if num_members == 2:
+        spread = (pred.select(ens_dim, 0) - pred.select(ens_dim, 1)).abs() / 2
+    else:
+        # Each sorted value appears positively in rank - 1 pair differences
+        # and negatively in num_members - rank pair differences.
+        ordered = pred.sort(dim=ens_dim).values
+        rank_shape = [1] * pred.ndim
+        rank_shape[ens_dim] = num_members
+        ranks = torch.arange(
+            1,
+            num_members + 1,
+            device=pred.device,
+            dtype=pred.dtype,
+        ).view(rank_shape)
+        spread = ((2 * ranks - num_members - 1) * ordered).sum(dim=ens_dim)
+        spread = spread / (num_members * (num_members - 1))
+    # Alpha blends the fair and empirical normalizations of the pair term.
+    spread = spread * ((num_members - 1 + afc_alpha) / num_members)
+    entry_crps = mean_member_error - spread
+    return mask_and_reduce_metric(
+        entry_crps, mask=mask, average_grid=average_grid, sum_vars=sum_vars
+    )
+
+
+crps_ens_fair = partial(crps_ens, afc_alpha=1.0)
+crps_ens_unfair = partial(crps_ens, afc_alpha=0.0)
+crps_ens_almost_fair = partial(crps_ens, afc_alpha=0.95)
+
+ENSEMBLE_METRICS: dict[str, Callable[..., torch.Tensor]] = {
+    "crps_ens": crps_ens,
+    "crps_ens_fair": crps_ens_fair,
+    "crps_ens_unfair": crps_ens_unfair,
+    "crps_ens_almost_fair": crps_ens_almost_fair,
+}
+
+
 DEFINED_METRICS: dict[str, Callable[..., torch.Tensor]] = {
     "mse": mse,
     "mae": mae,
@@ -400,6 +545,7 @@ DEFINED_METRICS: dict[str, Callable[..., torch.Tensor]] = {
     "wmae": wmae,
     "nll": nll,
     "crps_gauss": crps_gauss,
+    **ENSEMBLE_METRICS,
 }
 
 
@@ -425,3 +571,20 @@ def requires_pred_std(metric: Callable[..., torch.Tensor]) -> bool:
     """
     pred_std_param = inspect.signature(metric).parameters["pred_std"]
     return pred_std_param.default is inspect.Parameter.empty
+
+
+def requires_ensemble(metric: Callable[..., torch.Tensor]) -> bool:
+    """Return whether a registered metric scores an ensemble of forecasts.
+
+    Parameters
+    ----------
+    metric : callable
+        A function returned by get_metric.
+
+    Returns
+    -------
+    bool
+        True for registered ensemble metrics, which require predictions
+        with shape (B, S, pred_steps, num_grid_nodes, num_state_vars).
+    """
+    return metric in ENSEMBLE_METRICS.values()
