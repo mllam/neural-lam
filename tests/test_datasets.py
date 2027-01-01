@@ -308,6 +308,14 @@ def test_dataset_length(dataset_config):
     dataset[expected_len - 1]
 
 
+@pytest.mark.parametrize("ar_steps", [0, -1])
+def test_weather_dataset_rejects_nonpositive_ar_steps(ar_steps):
+    """WeatherDataset validates ar_steps before requesting a sample."""
+    datastore = DummyDatastore(n_timesteps=10)
+    with pytest.raises(ValueError, match="ar_steps must be at least 1"):
+        WeatherDataset(datastore=datastore, split="train", ar_steps=ar_steps)
+
+
 def test_dataset_out_of_range_raises_index_error():
     """`WeatherDataset.__getitem__` raises IndexError for out-of-range indices
     and supports Python-style negative indexing within bounds."""
