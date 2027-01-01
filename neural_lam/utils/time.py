@@ -40,24 +40,28 @@ def get_integer_time(tdelta: datetime.timedelta) -> tuple[int, str]:
     (5, 'hours')
     >>> get_integer_time(timedelta(milliseconds=1000))
     (1, 'seconds')
-    >>> get_integer_time(timedelta(days=0.001))
-    (1, 'unknown')
+    >>> get_integer_time(timedelta(milliseconds=9))
+    (9, 'milliseconds')
+    >>> get_integer_time(timedelta(microseconds=3))
+    (3, 'microseconds')
     """
-    total_seconds = tdelta.total_seconds()
+    total_microseconds = (
+        tdelta.days * 86400 + tdelta.seconds
+    ) * 1_000_000 + tdelta.microseconds
 
     units = {
-        "weeks": 604800,
-        "days": 86400,
-        "hours": 3600,
-        "minutes": 60,
-        "seconds": 1,
-        "milliseconds": 0.001,
-        "microseconds": 0.000001,
+        "weeks": 604800 * 1_000_000,
+        "days": 86400 * 1_000_000,
+        "hours": 3600 * 1_000_000,
+        "minutes": 60 * 1_000_000,
+        "seconds": 1_000_000,
+        "milliseconds": 1000,
+        "microseconds": 1,
     }
 
-    for unit, unit_in_seconds in units.items():
-        if total_seconds % unit_in_seconds == 0:
-            return int(total_seconds / unit_in_seconds), unit
+    for unit, unit_in_microseconds in units.items():
+        if total_microseconds % unit_in_microseconds == 0:
+            return total_microseconds // unit_in_microseconds, unit
 
     return 1, "unknown"
 

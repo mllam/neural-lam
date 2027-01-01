@@ -1,10 +1,13 @@
+# Standard library
+from datetime import timedelta
+
 # Third-party
 import pytest
 import torch
 import torch.nn.functional as F
 
 # First-party
-from neural_lam.utils import inverse_softplus
+from neural_lam.utils import get_integer_time, inverse_softplus
 
 
 @pytest.mark.parametrize("beta", [1.0, 0.5, 2.0])
@@ -32,3 +35,22 @@ def test_inverse_softplus_above_threshold_is_identity(threshold):
     y_high = torch.tensor([threshold + 5.0, threshold + 30.0])
     x_high = inverse_softplus(y_high, threshold=threshold)
     torch.testing.assert_close(y_high, x_high)
+
+
+@pytest.mark.parametrize(
+    ("tdelta", "expected"),
+    [
+        (timedelta(weeks=2), (2, "weeks")),
+        (timedelta(days=3), (3, "days")),
+        (timedelta(hours=5), (5, "hours")),
+        (timedelta(minutes=7), (7, "minutes")),
+        (timedelta(seconds=11), (11, "seconds")),
+        (timedelta(milliseconds=9), (9, "milliseconds")),
+        (timedelta(microseconds=3), (3, "microseconds")),
+        (timedelta(milliseconds=9, microseconds=500), (9500, "microseconds")),
+        (timedelta(seconds=-90), (-90, "seconds")),
+    ],
+)
+def test_get_integer_time_uses_exact_integer_units(tdelta, expected):
+    """Sub-second units divide evenly without float modulo errors."""
+    assert get_integer_time(tdelta) == expected
