@@ -43,6 +43,12 @@ def train(
     m2g_gnn_type: str = "InteractionNet",
     mesh_up_gnn_type: str = "InteractionNet",
     mesh_down_gnn_type: str = "InteractionNet",
+    latent_dim: int | None = None,
+    prior_layers: int = 2,
+    encoder_layers: int = 2,
+    decoder_layers: int = 4,
+    learn_prior: bool = True,
+    prior_dist: Literal["isotropic", "diagonal"] = "isotropic",
     epochs: int = 200,
     batch_size: int = 4,
     ar_steps_train: int = 1,
@@ -52,6 +58,10 @@ def train(
     num_sanity_val_steps: int = 2,
     eval: Literal["val", "test"] | None = None,
     ar_steps_eval: int = 10,
+    kl_beta: float = 1.0,
+    crps_weight: float = 0.0,
+    crps_members: int = 2,
+    eval_ensemble_size: int = 5,
     n_example_pred: int = 1,
     create_gif: bool = False,
     gradient_checkpointing: bool = False,
@@ -116,6 +126,18 @@ def train(
         GNN layer type for upward mesh message passing.
     mesh_down_gnn_type : str, default "InteractionNet"
         GNN layer type for downward mesh message passing.
+    latent_dim : int or None, optional
+        Graph-EFM latent size; defaults to ``hidden_dim`` when ``None``.
+    prior_layers : int, default 2
+        Number of mesh message-passing layers in the Graph-EFM prior.
+    encoder_layers : int, default 2
+        Number of mesh message-passing layers in the Graph-EFM encoder.
+    decoder_layers : int, default 4
+        Number of mesh message-passing layers in the Graph-EFM decoder.
+    learn_prior : bool, default True
+        Whether to learn the Graph-EFM latent prior distribution.
+    prior_dist : {"isotropic", "diagonal"}, default "isotropic"
+        Covariance structure of the Graph-EFM latent prior.
     epochs : int, default 200
         Maximum training epochs.
     batch_size : int, default 4
@@ -134,6 +156,14 @@ def train(
         Evaluation split ("val" or "test"). None runs training.
     ar_steps_eval : int, default 10
         Autoregressive rollout steps during evaluation.
+    kl_beta : float, default 1.0
+        Weight of the KL divergence term in the Graph-EFM ELBO loss.
+    crps_weight : float, default 0.0
+        Weight of the fair CRPS term in the Graph-EFM training objective.
+    crps_members : int, default 2
+        Number of independent prior trajectories sampled for fair CRPS.
+    eval_ensemble_size : int, default 5
+        Number of ensemble members sampled during probabilistic evaluation.
     n_example_pred : int, default 1
         Number of qualitative example predictions to plot.
     create_gif : bool, default False
@@ -202,6 +232,12 @@ def train(
         m2g_gnn_type=m2g_gnn_type,
         mesh_up_gnn_type=mesh_up_gnn_type,
         mesh_down_gnn_type=mesh_down_gnn_type,
+        latent_dim=latent_dim,
+        prior_layers=prior_layers,
+        encoder_layers=encoder_layers,
+        decoder_layers=decoder_layers,
+        learn_prior=learn_prior,
+        prior_dist=prior_dist,
     )
     var_leads: dict[int, list[int]]
     if var_leads_metrics_watch is None:
@@ -231,6 +267,10 @@ def train(
         n_example_pred=n_example_pred,
         create_gif=create_gif,
         gradient_checkpointing=gradient_checkpointing,
+        kl_beta=kl_beta,
+        crps_weight=crps_weight,
+        crps_members=crps_members,
+        eval_ensemble_size=eval_ensemble_size,
     )
     data_config = DataConfig(
         num_past_forcing_steps=num_past_forcing_steps,
@@ -289,8 +329,15 @@ def evaluate(
     m2g_gnn_type: str = "InteractionNet",
     mesh_up_gnn_type: str = "InteractionNet",
     mesh_down_gnn_type: str = "InteractionNet",
+    latent_dim: int | None = None,
+    prior_layers: int = 2,
+    encoder_layers: int = 2,
+    decoder_layers: int = 4,
+    learn_prior: bool = True,
+    prior_dist: Literal["isotropic", "diagonal"] = "isotropic",
     batch_size: int = 4,
     ar_steps_eval: int = 10,
+    eval_ensemble_size: int = 5,
     n_example_pred: int = 1,
     create_gif: bool = False,
     logger: str = "wandb",
@@ -338,6 +385,12 @@ def evaluate(
         m2g_gnn_type=m2g_gnn_type,
         mesh_up_gnn_type=mesh_up_gnn_type,
         mesh_down_gnn_type=mesh_down_gnn_type,
+        latent_dim=latent_dim,
+        prior_layers=prior_layers,
+        encoder_layers=encoder_layers,
+        decoder_layers=decoder_layers,
+        learn_prior=learn_prior,
+        prior_dist=prior_dist,
     )
     var_leads: dict[int, list[int]]
     if var_leads_metrics_watch is None:
@@ -366,6 +419,7 @@ def evaluate(
         eval=eval,
         n_example_pred=n_example_pred,
         create_gif=create_gif,
+        eval_ensemble_size=eval_ensemble_size,
     )
     data_config = DataConfig(
         num_past_forcing_steps=num_past_forcing_steps,
