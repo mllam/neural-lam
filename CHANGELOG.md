@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bump `[actions/upload-artifact](https://github.com/actions/upload-artifact)` from 4 to 7 [#869](https://github.com/mllam/neural-lam/pull/869) @dependabot
 
 - Bump `[actions/checkout](https://github.com/actions/checkout)` from 2 to 7 [#867](https://github.com/mllam/neural-lam/pull/867) @dependabot
+- Bump `[actions/upload-pages-artifact](https://github.com/actions/upload-pages-artifact)` from 3 to 5 [#1004](https://github.com/mllam/neural-lam/pull/1004) @dependabot
 
 ## [v0.7.0](https://github.com/mllam/neural-lam/releases/tag/v0.7.0)
 
