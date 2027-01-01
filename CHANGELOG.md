@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expose Graph-EFM and probabilistic options (`latent_dim`, `prior_layers`,
+  `encoder_layers`, `decoder_layers`, `learn_prior`, `prior_dist`, `kl_beta`,
+  `crps_weight`, `crps_members`, `eval_ensemble_size`) in
+  `neural_lam.api.train` and `neural_lam.api.evaluate`
+  [\#NNN](https://github.com/mllam/neural-lam/pull/NNN) @Tarun11-ux-ui
+
 - Add Graph-EFM ensemble forecasting with variational training and CRPS
   [\#712](https://github.com/mllam/neural-lam/pull/712) @Sir-Sloth-The-Lazy
 

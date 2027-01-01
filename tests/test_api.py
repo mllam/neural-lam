@@ -2,6 +2,7 @@
 
 # Standard library
 import dataclasses
+import inspect
 
 # Third-party
 import pytest
@@ -158,6 +159,7 @@ def test_config_parity(monkeypatch, tmp_path):
         f.name for cls in dataclass_classes for f in dataclasses.fields(cls)
     }
     assert parser_dests == dataclass_fields | {"config_path"}
+    assert dataclass_fields <= set(inspect.signature(api.train).parameters)
 
     # 2. Config equality between run(), api.train(), and plain dataclasses
     captured = []
@@ -266,3 +268,77 @@ def test_api_var_leads_metrics_watch_parsing(monkeypatch, tmp_path):
     # Test evaluate with dict input
     api.evaluate(var_leads_metrics_watch={1: [3, 4]})
     assert captured_train_config[-1].var_leads_metrics_watch == {1: [3, 4]}
+
+
+def test_api_train_forwards_graph_efm_options(monkeypatch, tmp_path):
+    """Test that train forwards Graph-EFM and probabilistic options."""
+    captured = {}
+
+    def mock_fit(*, model_config, train_config, **kwargs):
+        captured["model_config"] = model_config
+        captured["train_config"] = train_config
+        return train_model.Run(run_dir=tmp_path)
+
+    monkeypatch.setattr(api.train_model_script, "fit", mock_fit)
+
+    api.train(
+        model="graph_efm_ms",
+        latent_dim=16,
+        prior_layers=3,
+        encoder_layers=1,
+        decoder_layers=2,
+        learn_prior=False,
+        prior_dist="diagonal",
+        kl_beta=0.5,
+        crps_weight=0.25,
+        crps_members=4,
+        eval_ensemble_size=3,
+    )
+
+    model_cfg = captured["model_config"]
+    train_cfg = captured["train_config"]
+    assert model_cfg.model == "graph_efm_ms"
+    assert model_cfg.latent_dim == 16
+    assert model_cfg.prior_layers == 3
+    assert model_cfg.encoder_layers == 1
+    assert model_cfg.decoder_layers == 2
+    assert model_cfg.learn_prior is False
+    assert model_cfg.prior_dist == "diagonal"
+    assert train_cfg.kl_beta == 0.5
+    assert train_cfg.crps_weight == 0.25
+    assert train_cfg.crps_members == 4
+    assert train_cfg.eval_ensemble_size == 3
+
+
+def test_api_evaluate_forwards_graph_efm_options(monkeypatch, tmp_path):
+    """Test that evaluate forwards Graph-EFM and ensemble size options."""
+    captured = {}
+
+    def mock_fit(*, model_config, train_config, **kwargs):
+        captured["model_config"] = model_config
+        captured["train_config"] = train_config
+        return train_model.Run(run_dir=tmp_path)
+
+    monkeypatch.setattr(api.train_model_script, "fit", mock_fit)
+
+    api.evaluate(
+        model="graph_efm",
+        latent_dim=16,
+        prior_layers=3,
+        encoder_layers=1,
+        decoder_layers=2,
+        learn_prior=False,
+        prior_dist="diagonal",
+        eval_ensemble_size=3,
+    )
+
+    model_cfg = captured["model_config"]
+    train_cfg = captured["train_config"]
+    assert model_cfg.model == "graph_efm"
+    assert model_cfg.latent_dim == 16
+    assert model_cfg.prior_layers == 3
+    assert model_cfg.encoder_layers == 1
+    assert model_cfg.decoder_layers == 2
+    assert model_cfg.learn_prior is False
+    assert model_cfg.prior_dist == "diagonal"
+    assert train_cfg.eval_ensemble_size == 3
