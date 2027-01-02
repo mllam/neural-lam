@@ -31,8 +31,15 @@ class BaseLatentEncoder(nn.Module):
         output_dist : str
             Type of output distribution: ``"isotropic"`` (mean only, unit
             variance) or ``"diagonal"`` (mean and per-dimension std).
+
+        Raises
+        ------
+        ValueError
+            If ``latent_dim`` is less than 1 or ``output_dist`` is unknown.
         """
         super().__init__()
+        if latent_dim < 1:
+            raise ValueError(f"latent_dim must be at least 1, got {latent_dim}")
 
         self.output_dist = output_dist
         if output_dist == "isotropic":

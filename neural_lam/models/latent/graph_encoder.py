@@ -56,7 +56,17 @@ class GraphLatentEncoder(BaseLatentEncoder):
             ``gnn_layers.GNN_TYPES``).
         output_dist : str
             Type of output distribution: ``"isotropic"`` or ``"diagonal"``.
+
+        Raises
+        ------
+        ValueError
+            If ``m2m_layers`` is negative, ``latent_dim`` is less than 1, or
+            ``output_dist`` is unknown.
         """
+        if m2m_layers < 0:
+            raise ValueError(
+                f"m2m_layers must be non-negative, got {m2m_layers}"
+            )
         super().__init__(latent_dim, output_dist)
 
         self.g2m_gnn = get_gnn_class(g2m_gnn_type)(

@@ -68,7 +68,16 @@ class GraphLatentDecoder(BaseGraphLatentDecoder):
         output_std : bool
             If True, the decoder outputs both mean and std of the next-state
             distribution; if False, only the mean.
+
+        Raises
+        ------
+        ValueError
+            If ``m2m_layers`` is negative or ``latent_dim`` is less than 1.
         """
+        if m2m_layers < 0:
+            raise ValueError(
+                f"m2m_layers must be non-negative, got {m2m_layers}"
+            )
         super().__init__(
             hidden_dim, latent_dim, num_state_vars, hidden_layers, output_std
         )

@@ -55,8 +55,15 @@ class BaseGraphLatentDecoder(nn.Module):
             next-state distribution (the output parameter map produces
             ``2 * num_state_vars`` features per grid node); if False, only
             the mean.
+
+        Raises
+        ------
+        ValueError
+            If ``latent_dim`` is less than 1.
         """
         super().__init__()
+        if latent_dim < 1:
+            raise ValueError(f"latent_dim must be at least 1, got {latent_dim}")
 
         self.grid_update_mlp = utils.make_mlp(
             [hidden_dim] * (hidden_layers + 2)

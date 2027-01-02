@@ -120,7 +120,19 @@ class BaseGraphEFM(StepPredictor):
             Lower clamping limits per output variable.
         output_clamping_upper : dict of str to float, optional
             Upper clamping limits per output variable.
+
+        Raises
+        ------
+        ValueError
+            If the resolved ``latent_dim`` is less than 1 or ``prior_layers``
+            is negative.
         """
+        resolved_latent_dim = hidden_dim if latent_dim is None else latent_dim
+        if resolved_latent_dim < 1:
+            raise ValueError(
+                f"latent_dim must be at least 1, got {resolved_latent_dim}"
+            )
+        self._validate_non_negative_layers({"prior_layers": prior_layers})
         super().__init__(
             datastore=datastore,
             output_std=output_std,
@@ -222,6 +234,25 @@ class BaseGraphEFM(StepPredictor):
                 num_mesh_nodes=self.latent_spatial_dim,
                 output_dist=prior_dist,
             )
+
+    @staticmethod
+    def _validate_non_negative_layers(layer_counts: dict[str, int]) -> None:
+        """
+        Validate that configured mesh message-passing layer counts are valid.
+
+        Parameters
+        ----------
+        layer_counts : dict of {str: int}
+            Mapping from constructor parameter name to layer count.
+
+        Raises
+        ------
+        ValueError
+            If any layer count is negative.
+        """
+        for name, value in layer_counts.items():
+            if value < 0:
+                raise ValueError(f"{name} must be non-negative, got {value}")
 
     def check_graph_type(self, graph_name: str) -> None:
         """
@@ -666,7 +697,20 @@ class GraphEFM(BaseGraphEFM):
             Lower clamping limits per output variable.
         output_clamping_upper : dict of str to float, optional
             Upper clamping limits per output variable.
+
+        Raises
+        ------
+        ValueError
+            If any mesh layer count is negative or the resolved ``latent_dim``
+            is less than 1.
         """
+        self._validate_non_negative_layers(
+            {
+                "prior_intra_level_layers": prior_intra_level_layers,
+                "encoder_intra_level_layers": encoder_intra_level_layers,
+                "decoder_intra_level_layers": decoder_intra_level_layers,
+            }
+        )
         super().__init__(
             datastore=datastore,
             graph_name=graph_name,
@@ -772,6 +816,25 @@ class GraphEFM(BaseGraphEFM):
             m2g_gnn_type=m2g_gnn_type,
             output_std=bool(output_std),
         )
+
+    @staticmethod
+    def _validate_non_negative_layers(layer_counts: dict[str, int]) -> None:
+        """
+        Validate that configured mesh message-passing layer counts are valid.
+
+        Parameters
+        ----------
+        layer_counts : dict of {str: int}
+            Mapping from constructor parameter name to layer count.
+
+        Raises
+        ------
+        ValueError
+            If any layer count is negative.
+        """
+        for name, value in layer_counts.items():
+            if value < 0:
+                raise ValueError(f"{name} must be non-negative, got {value}")
 
     def check_graph_type(self, graph_name: str) -> None:
         """
@@ -988,7 +1051,20 @@ class GraphEFMMultiScale(BaseGraphEFM):
             Lower clamping limits per output variable.
         output_clamping_upper : dict of str to float, optional
             Upper clamping limits per output variable.
+
+        Raises
+        ------
+        ValueError
+            If any mesh layer count is negative or the resolved ``latent_dim``
+            is less than 1.
         """
+        self._validate_non_negative_layers(
+            {
+                "prior_m2m_layers": prior_m2m_layers,
+                "encoder_m2m_layers": encoder_m2m_layers,
+                "decoder_m2m_layers": decoder_m2m_layers,
+            }
+        )
         super().__init__(
             datastore=datastore,
             graph_name=graph_name,
@@ -1044,6 +1120,25 @@ class GraphEFMMultiScale(BaseGraphEFM):
             m2g_gnn_type=m2g_gnn_type,
             output_std=bool(output_std),
         )
+
+    @staticmethod
+    def _validate_non_negative_layers(layer_counts: dict[str, int]) -> None:
+        """
+        Validate that configured mesh message-passing layer counts are valid.
+
+        Parameters
+        ----------
+        layer_counts : dict of {str: int}
+            Mapping from constructor parameter name to layer count.
+
+        Raises
+        ------
+        ValueError
+            If any layer count is negative.
+        """
+        for name, value in layer_counts.items():
+            if value < 0:
+                raise ValueError(f"{name} must be non-negative, got {value}")
 
     def check_graph_type(self, graph_name: str) -> None:
         """
