@@ -64,7 +64,19 @@ class HiGraphLatentEncoder(BaseLatentEncoder):
             they always use ``PropagationNet``.
         output_dist : str
             Type of output distribution: ``"isotropic"`` or ``"diagonal"``.
+
+        Raises
+        ------
+        ValueError
+            If ``intra_level_layers`` is negative, ``latent_dim`` is less than
+            1, ``output_dist`` is unknown, or ``m2m_edge_index`` has fewer than
+            2 levels.
         """
+        if intra_level_layers < 0:
+            raise ValueError(
+                "intra_level_layers must be non-negative, got "
+                f"{intra_level_layers}"
+            )
         super().__init__(latent_dim, output_dist)
 
         # Hierarchical encoder needs at least 2 mesh levels; with a single

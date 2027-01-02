@@ -87,7 +87,18 @@ class HiGraphLatentDecoder(BaseGraphLatentDecoder):
         output_std : bool
             If True, the decoder outputs both mean and std of the next-state
             distribution; if False, only the mean.
+
+        Raises
+        ------
+        ValueError
+            If ``intra_level_layers`` is negative, ``latent_dim`` is less than
+            1, or ``m2m_edge_index`` has fewer than 2 levels.
         """
+        if intra_level_layers < 0:
+            raise ValueError(
+                "intra_level_layers must be non-negative, got "
+                f"{intra_level_layers}"
+            )
         super().__init__(
             hidden_dim, latent_dim, num_state_vars, hidden_layers, output_std
         )

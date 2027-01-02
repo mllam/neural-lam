@@ -554,3 +554,159 @@ def test_hi_graph_encoder_zero_intra_layers(hi_dims, hi_edges, hi_graph_emb):
         hi_dims["mesh_per_level"][-1],
         hi_dims["latent_dim"],
     )
+
+
+@pytest.mark.parametrize("latent_dim", [0, -1])
+def test_latent_modules_reject_non_positive_latent_dim(
+    latent_dim, flat_edges, hi_edges
+):
+    """Latent encoders, decoders, and Graph-EFM predictors require
+    latent_dim >= 1."""
+    # Standard library
+    from unittest.mock import MagicMock
+
+    # First-party
+    from neural_lam.models.step_predictors.graph.graph_efm import (
+        GraphEFM,
+        GraphEFMMultiScale,
+    )
+
+    with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+        _IdentityEncoder(
+            latent_dim=latent_dim, num_mesh_nodes=3, output_dist="isotropic"
+        )
+    with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+        ConstantLatentEncoder(
+            latent_dim=latent_dim, num_mesh_nodes=3, output_dist="isotropic"
+        )
+    with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+        GraphLatentEncoder(
+            latent_dim=latent_dim,
+            g2m_edge_index=flat_edges["g2m"],
+            m2m_edge_index=flat_edges["m2m"],
+            hidden_dim=8,
+            m2m_layers=1,
+        )
+    with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+        GraphLatentDecoder(
+            g2m_edge_index=flat_edges["g2m"],
+            m2m_edge_index=flat_edges["m2m"],
+            m2g_edge_index=flat_edges["m2g"],
+            hidden_dim=8,
+            latent_dim=latent_dim,
+            num_state_vars=2,
+            m2m_layers=1,
+        )
+    with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+        HiGraphLatentEncoder(
+            latent_dim=latent_dim,
+            g2m_edge_index=hi_edges["g2m"],
+            m2m_edge_index=hi_edges["m2m"],
+            mesh_up_edge_index=hi_edges["mesh_up"],
+            hidden_dim=8,
+            intra_level_layers=1,
+        )
+    with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+        HiGraphLatentDecoder(
+            g2m_edge_index=hi_edges["g2m"],
+            m2m_edge_index=hi_edges["m2m"],
+            m2g_edge_index=hi_edges["m2g"],
+            mesh_up_edge_index=hi_edges["mesh_up"],
+            mesh_down_edge_index=hi_edges["mesh_down"],
+            hidden_dim=8,
+            latent_dim=latent_dim,
+            num_state_vars=2,
+            intra_level_layers=1,
+        )
+    for predictor_cls in (GraphEFM, GraphEFMMultiScale):
+        with pytest.raises(ValueError, match="latent_dim must be at least 1"):
+            predictor_cls(datastore=MagicMock(), latent_dim=latent_dim)
+    if latent_dim == 0:
+        for predictor_cls in (GraphEFM, GraphEFMMultiScale):
+            with pytest.raises(
+                ValueError, match="latent_dim must be at least 1"
+            ):
+                predictor_cls(
+                    datastore=MagicMock(), hidden_dim=0, latent_dim=None
+                )
+
+
+def test_latent_modules_and_graph_efm_reject_negative_layers(
+    flat_edges, hi_edges
+):
+    """Negative mesh layer counts must raise ValueError instead of acting as
+    0."""
+    # Standard library
+    from unittest.mock import MagicMock
+
+    # First-party
+    from neural_lam.models.step_predictors.graph.graph_efm import (
+        GraphEFM,
+        GraphEFMMultiScale,
+    )
+
+    with pytest.raises(ValueError, match="m2m_layers must be non-negative"):
+        GraphLatentEncoder(
+            latent_dim=4,
+            g2m_edge_index=flat_edges["g2m"],
+            m2m_edge_index=flat_edges["m2m"],
+            hidden_dim=8,
+            m2m_layers=-1,
+        )
+    with pytest.raises(ValueError, match="m2m_layers must be non-negative"):
+        GraphLatentDecoder(
+            g2m_edge_index=flat_edges["g2m"],
+            m2m_edge_index=flat_edges["m2m"],
+            m2g_edge_index=flat_edges["m2g"],
+            hidden_dim=8,
+            latent_dim=4,
+            num_state_vars=2,
+            m2m_layers=-1,
+        )
+    with pytest.raises(
+        ValueError, match="intra_level_layers must be non-negative"
+    ):
+        HiGraphLatentEncoder(
+            latent_dim=4,
+            g2m_edge_index=hi_edges["g2m"],
+            m2m_edge_index=hi_edges["m2m"],
+            mesh_up_edge_index=hi_edges["mesh_up"],
+            hidden_dim=8,
+            intra_level_layers=-1,
+        )
+    with pytest.raises(
+        ValueError, match="intra_level_layers must be non-negative"
+    ):
+        HiGraphLatentDecoder(
+            g2m_edge_index=hi_edges["g2m"],
+            m2m_edge_index=hi_edges["m2m"],
+            m2g_edge_index=hi_edges["m2g"],
+            mesh_up_edge_index=hi_edges["mesh_up"],
+            mesh_down_edge_index=hi_edges["mesh_down"],
+            hidden_dim=8,
+            latent_dim=4,
+            num_state_vars=2,
+            intra_level_layers=-1,
+        )
+    for param in (
+        "prior_intra_level_layers",
+        "encoder_intra_level_layers",
+        "decoder_intra_level_layers",
+    ):
+        with pytest.raises(ValueError, match=f"{param} must be non-negative"):
+            GraphEFM(
+                datastore=MagicMock(),
+                learn_prior=False,
+                **{param: -1},
+            )
+    for param in (
+        "prior_m2m_layers",
+        "encoder_m2m_layers",
+        "decoder_m2m_layers",
+    ):
+        with pytest.raises(ValueError, match=f"{param} must be non-negative"):
+            GraphEFMMultiScale(
+                datastore=MagicMock(),
+                learn_prior=False,
+                **{param: -1},
+            )
