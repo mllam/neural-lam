@@ -75,6 +75,7 @@ class Run:
 
     run_dir: Path
     checkpoint_path: Path | None = None
+    probabilistic: bool = False
 
     @property
     def checkpoint_dir(self) -> Path:
@@ -88,8 +89,11 @@ class Run:
 
     @property
     def rmse_plot(self) -> Path:
-        """Lead time x variable RMSE heatmap written by test evaluation."""
-        return self.plot_dir / "test_rmse.pdf"
+        """Test RMSE heatmap, using the ensemble mean for probabilistic runs."""
+        filename = (
+            "test_ens_rmse.pdf" if self.probabilistic else "test_rmse.pdf"
+        )
+        return self.plot_dir / filename
 
     def example_plots(self, example_i: int) -> Path:
         """Frames and GIF of example ``example_i`` (1-based, create_gif)."""
@@ -1042,6 +1046,7 @@ def fit(
     return Run(
         run_dir=Path(run_dir),
         checkpoint_path=Path(checkpoint_path) if checkpoint_path else None,
+        probabilistic=isinstance(model, ProbabilisticForecastingModule),
     )
 
 

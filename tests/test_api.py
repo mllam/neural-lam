@@ -119,6 +119,32 @@ def test_api_train_and_evaluate_roundtrip(shared_env, tmp_path, model, graph):
     assert eval_run.example_plots(1).exists()
 
 
+@pytest.mark.parametrize(
+    ("model", "graph"),
+    [("graph_efm", "hierarchical"), ("graph_efm_ms", "1level")],
+)
+def test_api_evaluate_ensemble_rmse_plot(shared_env, tmp_path, model, graph):
+    """Graph-EFM runs expose the saved ensemble RMSE plot."""
+    datastore, config = shared_env
+    (tmp_path / model).mkdir()
+    run = api.evaluate(
+        datastore=datastore,
+        config=config,
+        model=model,
+        graph=graph,
+        batch_size=1,
+        num_workers=0,
+        hidden_dim=4,
+        ar_steps_eval=2,
+        val_steps_to_log=[1],
+        n_example_pred=0,
+        runs_root=str(tmp_path),
+        logger_run_name=model,
+    )
+    assert run.rmse_plot == run.plot_dir / "test_ens_rmse.pdf"
+    assert run.rmse_plot.is_file()
+
+
 def test_api_evaluate_persistence(shared_env, tmp_path):
     """Test evaluate with non-trainable baseline model persistence."""
     datastore, config = shared_env
@@ -136,6 +162,7 @@ def test_api_evaluate_persistence(shared_env, tmp_path):
         logger_run_name="eval_persistence",
     )
     assert eval_run.run_dir.exists()
+    assert eval_run.rmse_plot == eval_run.plot_dir / "test_rmse.pdf"
     assert eval_run.rmse_plot.exists()
     assert eval_run.example_plots(1).exists()
 
